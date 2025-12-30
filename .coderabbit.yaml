@@ -1,0 +1,22 @@
+review:
+  exclude:
+    paths:
+      - node_modules/**
+      - dist/**
+      - build/**
+      - out/**
+      - .next/**
+      - coverage/**
+      - public/**
+      - **/*.map
+      - **/*.lock
+      - **/*.log
+      - **/*.snap
+      - **/*.min.js
+      - **/*.min.css
+      - **/*.generated.*
+      - **/*.d.ts
+      - .cache/**
+      - .turbo/**
+      - .vercel/**
+      - .git/**
