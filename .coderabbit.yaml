@@ -4,3 +4,4 @@ review:
       - figma-plugin/src/**
       - chrome-extension/src/**
       - handoff-server.cjs
+      - ./*
