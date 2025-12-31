@@ -9,6 +9,7 @@
  * - Memory management and cleanup
  * - Performance monitoring and telemetry
  * - Defensive programming patterns throughout
+ * - Graceful error handling for network failures
  */
 
 import { NodeBuilder } from "./node-builder";
@@ -86,12 +87,33 @@ export interface TextValidationResult {
   errors: string[];
 }
 
+// Deterministic reason codes for node failures/skips
+export enum NodeFailureReason {
+  SKIP_UNSUPPORTED_NODE_TYPE = "SKIP_UNSUPPORTED_NODE_TYPE",
+  FAIL_VALIDATION = "FAIL_VALIDATION",
+  FAIL_HOOK_NOT_FUNCTION = "FAIL_HOOK_NOT_FUNCTION",
+  FAIL_MISSING_BOUNDS_HASRECT_FALSE = "FAIL_MISSING_BOUNDS_HASRECT_FALSE",
+  FAIL_NONFINITE_GEOMETRY = "FAIL_NONFINITE_GEOMETRY",
+  FAIL_IMAGE_FETCH = "FAIL_IMAGE_FETCH",
+  FAIL_FONT_LOAD = "FAIL_FONT_LOAD",
+  FAIL_FILL_UNSUPPORTED = "FAIL_FILL_UNSUPPORTED",
+  FAIL_EFFECT_UNSUPPORTED = "FAIL_EFFECT_UNSUPPORTED",
+  FAIL_SVG_PARSE = "FAIL_SVG_PARSE",
+  FAIL_NODE_CREATION_NULL = "FAIL_NODE_CREATION_NULL",
+  FAIL_UNKNOWN_EXCEPTION = "FAIL_UNKNOWN_EXCEPTION",
+}
+
 export interface FailedNodeReport {
   id: string;
   type: string;
   error: string;
+  reasonCode: NodeFailureReason;
   stack?: string;
   nodeData: any;
+  parentId?: string;
+  hasLayout?: boolean;
+  hasRect?: boolean;
+  geometry?: { width?: number; height?: number; x?: number; y?: number };
   timestamp: number;
 }
 
@@ -1801,7 +1823,12 @@ export class EnhancedFigmaImporter {
       // Validate node data
       const validated = ValidationUtils.validateNodeData(nodeData);
       if (!validated) {
-        this.recordFailedNode(nodeData, "Validation failed", null);
+        this.recordFailedNode(
+          nodeData,
+          "Validation failed",
+          null,
+          NodeFailureReason.FAIL_VALIDATION
+        );
         return null;
       }
 
@@ -1812,7 +1839,12 @@ export class EnhancedFigmaImporter {
         );
 
         if (!figmaNode) {
-          this.recordFailedNode(validated, "Node creation returned null", null);
+          this.recordFailedNode(
+            validated,
+            "Node creation returned null",
+            null,
+            NodeFailureReason.FAIL_NODE_CREATION_NULL
+          );
           return null;
         }
 
@@ -1886,7 +1918,8 @@ export class EnhancedFigmaImporter {
         this.recordFailedNode(
           validated,
           error instanceof Error ? error.message : "Unknown error",
-          error instanceof Error ? error.stack : undefined
+          error instanceof Error ? error.stack : undefined,
+          NodeFailureReason.FAIL_UNKNOWN_EXCEPTION
         );
         return null;
       }
@@ -2720,14 +2753,25 @@ export class EnhancedFigmaImporter {
   private recordFailedNode(
     nodeData: any,
     errorMessage: string,
-    stack: string | undefined | null
+    stack: string | undefined | null,
+    reasonCode: NodeFailureReason = NodeFailureReason.FAIL_UNKNOWN_EXCEPTION
   ): void {
     this.failedNodes.push({
       id: nodeData.id || "unknown",
-      type: nodeData.type || "unknown",
+      type: nodeData.type || nodeData.tagName || "unknown",
       error: errorMessage,
+      reasonCode,
       stack: stack || undefined,
       nodeData: nodeData,
+      parentId: nodeData.parentId,
+      hasLayout: !!nodeData.layout,
+      hasRect: !!nodeData.rect,
+      geometry: {
+        width: nodeData.layout?.width ?? nodeData.rect?.width,
+        height: nodeData.layout?.height ?? nodeData.rect?.height,
+        x: nodeData.layout?.x ?? nodeData.rect?.x,
+        y: nodeData.layout?.y ?? nodeData.rect?.y,
+      },
       timestamp: Date.now(),
     });
   }
@@ -3904,6 +3948,70 @@ export class EnhancedFigmaImporter {
     console.log(
       "═══════════════════════════════════════════════════════════\n"
     );
+
+    // MISSING NODES REPORT - Track what failed and why
+    this.logMissingNodesReport();
+  }
+
+  private logMissingNodesReport(): void {
+    console.log("\n" + "=".repeat(80));
+    console.log("🔍 MISSING NODES REPORT");
+    console.log("=".repeat(80));
+
+    // Count total schema nodes from the original data
+    const totalSchemaNodes = this.countSchemaNodes(this.data.root || this.data.tree);
+    const successfulNodes = this.createdNodes.size;
+    const failedNodes = this.failedNodes.length;
+    const skippedNodes = Math.max(0, totalSchemaNodes - successfulNodes - failedNodes);
+
+    console.log(`📊 Total schema nodes received: ${totalSchemaNodes}`);
+    console.log(`✅ Successfully created: ${successfulNodes}`);
+    console.log(`⏭️  Skipped (no error): ${skippedNodes}`);
+    console.log(`❌ Failed (with error): ${failedNodes}`);
+    console.log(`📈 Success rate: ${((successfulNodes / totalSchemaNodes) * 100).toFixed(1)}%`);
+
+    // Group failures by reason code
+    const failuresByReason = new Map<NodeFailureReason, FailedNodeReport[]>();
+    this.failedNodes.forEach((failure) => {
+      const existing = failuresByReason.get(failure.reasonCode) || [];
+      existing.push(failure);
+      failuresByReason.set(failure.reasonCode, existing);
+    });
+
+    if (failuresByReason.size > 0) {
+      console.log("\n📋 Top Failure Reasons:");
+      const sortedReasons = Array.from(failuresByReason.entries()).sort(
+        (a, b) => b[1].length - a[1].length
+      );
+
+      sortedReasons.forEach(([reason, failures]) => {
+        console.log(`  ${reason}: ${failures.length} nodes`);
+        // Log first occurrence with details
+        const first = failures[0];
+        console.log(`    Example: id=${first.id}, type=${first.type}, name=${first.nodeData?.name || "N/A"}`);
+        console.log(`    hasLayout=${first.hasLayout}, hasRect=${first.hasRect}`);
+        if (first.geometry) {
+          console.log(`    geometry: w=${first.geometry.width}, h=${first.geometry.height}`);
+        }
+        if (first.stack) {
+          const stackLines = first.stack.split("\n").slice(0, 3);
+          console.log(`    stack: ${stackLines.join(" | ")}`);
+        }
+      });
+    }
+
+    console.log("=".repeat(80) + "\n");
+  }
+
+  private countSchemaNodes(node: any): number {
+    if (!node) return 0;
+    let count = 1; // Count this node
+    if (Array.isArray(node.children)) {
+      node.children.forEach((child: any) => {
+        count += this.countSchemaNodes(child);
+      });
+    }
+    return count;
   }
 
   /**

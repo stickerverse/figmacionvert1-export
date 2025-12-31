@@ -1,3 +1,4 @@
+// Node Builder - Constructs Figma nodes from schema data
 import { StyleManager } from "./style-manager";
 import { ComponentManager } from "./component-manager";
 import { ImportOptions } from "./import-options";

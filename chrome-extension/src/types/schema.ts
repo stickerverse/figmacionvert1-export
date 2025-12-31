@@ -193,6 +193,7 @@ export interface PageMetadata {
   extractionTimeout?: boolean;
   extractedNodes?: number;
   extractionGaps?: Array<{ element: any; parentId: string }>;
+  imageDownloadFailures?: Array<{ url: string; reason: string; phase: string }>;
 }
 
 export interface CaptureOptions {

@@ -180,7 +180,12 @@ function parseFirstCssUrl(cssValue: string | null | undefined): string | null {
   // Ignore gradients etc.
   if (url.startsWith("data:")) return url; // allow data URLs
   if (url.startsWith("blob:")) return url;
-  if (url.startsWith("http://") || url.startsWith("https://") || url.startsWith("/")) return url;
+  if (
+    url.startsWith("http://") ||
+    url.startsWith("https://") ||
+    url.startsWith("/")
+  )
+    return url;
   // Relative URL fallback (best effort)
   try {
     return new URL(url, window.location.href).toString();
@@ -189,7 +194,10 @@ function parseFirstCssUrl(cssValue: string | null | undefined): string | null {
   }
 }
 
-function bestElementImageUrl(el: Element, computed?: CSSStyleDeclaration): string | null {
+function bestElementImageUrl(
+  el: Element,
+  computed?: CSSStyleDeclaration
+): string | null {
   // <img>
   if (el instanceof HTMLImageElement) {
     return el.currentSrc || el.src || null;
@@ -224,7 +232,10 @@ function bestElementImageUrl(el: Element, computed?: CSSStyleDeclaration): strin
 function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
   let t: number | null = null;
   const timeout = new Promise<T>((_, reject) => {
-    t = window.setTimeout(() => reject(new Error(`Timeout(${label}): ${ms}ms`)), ms);
+    t = window.setTimeout(
+      () => reject(new Error(`Timeout(${label}): ${ms}ms`)),
+      ms
+    );
   });
   return Promise.race([p, timeout]).finally(() => {
     if (t != null) window.clearTimeout(t);
@@ -235,7 +246,9 @@ function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
  * Probe intrinsic size from a URL by loading it into an Image element.
  * This works cross-origin for width/height (does not read pixels).
  */
-async function probeImageUrlIntrinsicSize(url: string): Promise<IntrinsicSize | null> {
+async function probeImageUrlIntrinsicSize(
+  url: string
+): Promise<IntrinsicSize | null> {
   const cached = __intrinsicSizeCache.get(url);
   if (cached) return cached;
 
@@ -278,13 +291,17 @@ async function probeImageUrlIntrinsicSize(url: string): Promise<IntrinsicSize | 
 /**
  * Extract intrinsic size directly from the element if possible, otherwise probe via URL.
  */
-async function extractIntrinsicSize(el: Element, computed?: CSSStyleDeclaration): Promise<IntrinsicSize | null> {
+async function extractIntrinsicSize(
+  el: Element,
+  computed?: CSSStyleDeclaration
+): Promise<IntrinsicSize | null> {
   // <img>
   if (el instanceof HTMLImageElement) {
     // If not decoded yet, naturalWidth may be 0. decode() helps when available.
     try {
       // decode() may throw for SVG/data URLs; ignore.
-      if (typeof el.decode === "function") await withTimeout(el.decode(), 2000, "img.decode");
+      if (typeof el.decode === "function")
+        await withTimeout(el.decode(), 2000, "img.decode");
     } catch {
       // ignore
     }
@@ -331,8 +348,15 @@ async function extractIntrinsicSize(el: Element, computed?: CSSStyleDeclaration)
   if (computed) {
     const cssWidth = parseFloat(computed.width);
     const cssHeight = parseFloat(computed.height);
-    if (cssWidth > 0 && cssHeight > 0 && Number.isFinite(cssWidth) && Number.isFinite(cssHeight)) {
-      console.log(`📐 [INTRINSIC SIZE FALLBACK] Using CSS dimensions: ${cssWidth}x${cssHeight}`);
+    if (
+      cssWidth > 0 &&
+      cssHeight > 0 &&
+      Number.isFinite(cssWidth) &&
+      Number.isFinite(cssHeight)
+    ) {
+      console.log(
+        `📐 [INTRINSIC SIZE FALLBACK] Using CSS dimensions: ${cssWidth}x${cssHeight}`
+      );
       return { width: Math.round(cssWidth), height: Math.round(cssHeight) };
     }
   }
@@ -408,6 +432,13 @@ export class DOMExtractor {
     { r: number; g: number; b: number; a: number } | null
   >();
   private siteElementCache = new WeakMap<Element, boolean>();
+  private activeImageFetches = 0;
+  private imageFetchQueue: Array<() => void> = [];
+  private imageDownloadFailures: Array<{
+    url: string;
+    reason: string;
+    phase: string;
+  }> = [];
 
   /**
    * Safely gets the className string from an element, handling SVGAnimatedString
@@ -483,7 +514,11 @@ export class DOMExtractor {
     this.lastYieldTime = Date.now();
     this.computedStyleCache.clear();
     this.colorCache.clear();
+    this.colorCache.clear();
     this.errorTracker = new ErrorTracker();
+    this.activeImageFetches = 0;
+    this.imageFetchQueue = [];
+    this.imageDownloadFailures = [];
 
     console.log("🎯 [EXTRACTION START] Starting DOM extraction...");
     console.log("📍 Location:", window.location.href);
@@ -1471,6 +1506,7 @@ export class DOMExtractor {
         documentBackgroundColor, // Store for use in Figma plugin
         colorScheme: colorSchemeDetection.isDarkMode ? "dark" : "light",
         colorSchemeDetection,
+        imageDownloadFailures: this.imageDownloadFailures,
       },
       root: null as any,
       styles: {
@@ -1693,12 +1729,12 @@ export class DOMExtractor {
       }
 
       // SCHEMA COMPLETION REPORT: Comprehensive capture statistics
-      console.log('🔍 [SCHEMA DEBUG] Before completion report:', {
+      console.log("🔍 [SCHEMA DEBUG] Before completion report:", {
         hasRoot: !!schema.root,
         rootId: schema.root?.id,
         rootTag: schema.root?.htmlTag,
         rootChildren: schema.root?.children?.length || 0,
-        firstChildTag: schema.root?.children?.[0]?.htmlTag
+        firstChildTag: schema.root?.children?.[0]?.htmlTag,
       });
       this.generateSchemaCompletionReport(schema);
 
@@ -2256,7 +2292,10 @@ export class DOMExtractor {
       // Parse transform matrix for pixel-perfect positioning
       transform: this.parseTransformMatrix(computed.transform),
       // Extract z-index for layer ordering
-      zIndex: computed.zIndex && computed.zIndex !== "auto" ? parseInt(computed.zIndex, 10) : undefined,
+      zIndex:
+        computed.zIndex && computed.zIndex !== "auto"
+          ? parseInt(computed.zIndex, 10)
+          : undefined,
       fills: [],
       strokes: [],
       effects: [],
@@ -2304,7 +2343,8 @@ export class DOMExtractor {
     }
 
     // PHASE 4b: Capture backdrop filters (glassmorphism effects)
-    const backdropFilter = computed.backdropFilter || (computed as any).webkitBackdropFilter;
+    const backdropFilter =
+      computed.backdropFilter || (computed as any).webkitBackdropFilter;
     if (backdropFilter && backdropFilter !== "none") {
       node.backdropFilters = this.parseFiltersToArray(backdropFilter);
     }
@@ -2315,9 +2355,22 @@ export class DOMExtractor {
       // PHASE 5: Mark complex blend modes for rasterization if stacking uncertain
       // For strict clone: if we can't guarantee stacking context, rasterize
       const supportedBlendModes = [
-        'normal', 'multiply', 'screen', 'overlay', 'darken', 'lighten',
-        'color-dodge', 'color-burn', 'hard-light', 'soft-light',
-        'difference', 'exclusion', 'hue', 'saturation', 'color', 'luminosity'
+        "normal",
+        "multiply",
+        "screen",
+        "overlay",
+        "darken",
+        "lighten",
+        "color-dodge",
+        "color-burn",
+        "hard-light",
+        "soft-light",
+        "difference",
+        "exclusion",
+        "hue",
+        "saturation",
+        "color",
+        "luminosity",
       ];
       if (!supportedBlendModes.includes(computed.mixBlendMode)) {
         node.rasterize = node.rasterize || { reason: "BLEND_MODE" };
@@ -4549,20 +4602,29 @@ export class DOMExtractor {
    * Most CSS filters cannot be natively represented in Figma and need Phase 5 rasterization
    */
   private shouldRasterizeForFilter(filter: string): boolean {
-    if (!filter || filter === 'none') return false;
+    if (!filter || filter === "none") return false;
 
     // Figma can natively render blur effects, but most other filters need rasterization
     // blur(), drop-shadow(), brightness(), contrast(), grayscale(), hue-rotate(),
     // invert(), opacity(), saturate(), sepia() - all should be rasterized for pixel-perfect fidelity
     const filterFunctions = [
-      'blur', 'brightness', 'contrast', 'drop-shadow', 'grayscale',
-      'hue-rotate', 'invert', 'opacity', 'saturate', 'sepia', 'url'
+      "blur",
+      "brightness",
+      "contrast",
+      "drop-shadow",
+      "grayscale",
+      "hue-rotate",
+      "invert",
+      "opacity",
+      "saturate",
+      "sepia",
+      "url",
     ];
 
     // Check if filter string contains any of these functions
     const lowerFilter = filter.toLowerCase();
     for (const fn of filterFunctions) {
-      if (lowerFilter.includes(fn + '(')) {
+      if (lowerFilter.includes(fn + "(")) {
         return true;
       }
     }
@@ -4587,7 +4649,7 @@ export class DOMExtractor {
       filters.push({
         type: "blur",
         value: parseFloat(blurMatch[1]),
-        unit: "px"
+        unit: "px",
       });
     }
 
@@ -4596,7 +4658,7 @@ export class DOMExtractor {
     if (brightnessMatch) {
       filters.push({
         type: "brightness",
-        value: parseFloat(brightnessMatch[1])
+        value: parseFloat(brightnessMatch[1]),
       });
     }
 
@@ -4605,7 +4667,7 @@ export class DOMExtractor {
     if (contrastMatch) {
       filters.push({
         type: "contrast",
-        value: parseFloat(contrastMatch[1])
+        value: parseFloat(contrastMatch[1]),
       });
     }
 
@@ -4614,7 +4676,7 @@ export class DOMExtractor {
     if (saturateMatch) {
       filters.push({
         type: "saturate",
-        value: parseFloat(saturateMatch[1])
+        value: parseFloat(saturateMatch[1]),
       });
     }
 
@@ -4623,7 +4685,7 @@ export class DOMExtractor {
     if (grayscaleMatch) {
       filters.push({
         type: "grayscale",
-        value: parseFloat(grayscaleMatch[1])
+        value: parseFloat(grayscaleMatch[1]),
       });
     }
 
@@ -4632,7 +4694,7 @@ export class DOMExtractor {
     if (opacityMatch) {
       filters.push({
         type: "opacity",
-        value: parseFloat(opacityMatch[1])
+        value: parseFloat(opacityMatch[1]),
       });
     }
 
@@ -4797,7 +4859,9 @@ export class DOMExtractor {
       // CRITICAL: Fidelity blockers analysis showed filters were MISSING from schema
       const filter = computed.filter;
       if (filter && filter !== "none") {
-        console.log(`🎨 [CSS FILTER] Captured filter on ${element.tagName}: ${filter}`);
+        console.log(
+          `🎨 [CSS FILTER] Captured filter on ${element.tagName}: ${filter}`
+        );
         node.cssFilter = filter;
         // Mark for rasterization if complex filters that Figma can't natively render
         if (!node.rasterize && this.shouldRasterizeForFilter(filter)) {
@@ -7616,11 +7680,16 @@ export class DOMExtractor {
       // CRITICAL: Many images fail to capture intrinsicSize because they haven't loaded yet
       if (!img.complete || img.naturalWidth === 0 || img.naturalHeight === 0) {
         try {
-          console.log(`🔄 [IMAGE LOAD] Waiting for image to load: ${imageUrl.substring(0, 80)}...`);
+          console.log(
+            `🔄 [IMAGE LOAD] Waiting for image to load: ${imageUrl.substring(
+              0,
+              80
+            )}...`
+          );
           await new Promise<void>((resolve, reject) => {
             const timeout = setTimeout(() => {
               console.warn(`⏱️ [IMAGE LOAD] Timeout waiting for image`);
-              reject(new Error('Image load timeout'));
+              reject(new Error("Image load timeout"));
             }, 5000);
 
             const cleanup = () => {
@@ -7638,13 +7707,13 @@ export class DOMExtractor {
             img.onerror = (err) => {
               cleanup();
               console.warn(`❌ [IMAGE LOAD] Image load error:`, err);
-              reject(new Error('Image load error'));
+              reject(new Error("Image load error"));
             };
 
             // Force reload if image is not complete
             if (!img.complete) {
               const currentSrc = img.src;
-              img.src = '';
+              img.src = "";
               img.src = currentSrc;
             } else {
               // Image claims to be complete but has no dimensions - give it a moment
@@ -7657,7 +7726,10 @@ export class DOMExtractor {
             }
           });
         } catch (err) {
-          console.warn(`⚠️ [IMAGE LOAD] Failed to wait for image load, continuing with extraction:`, err);
+          console.warn(
+            `⚠️ [IMAGE LOAD] Failed to wait for image load, continuing with extraction:`,
+            err
+          );
           // Continue with extraction even if load fails - we'll use fallback dimensions
         }
       }
@@ -7675,24 +7747,24 @@ export class DOMExtractor {
       // FIX 3: Capture CSS filters for Phase 4 rasterization
       // CRITICAL: All images with filters were missing this data, causing visual fidelity loss
       const filter = computed.filter;
-      if (filter && filter !== 'none') {
+      if (filter && filter !== "none") {
         console.log(`🎨 [CSS FILTER] Captured filter: ${filter}`);
         node.cssFilter = filter;
         // Mark for rasterization if not already marked
         if (!node.rasterize) {
-          node.rasterize = { reason: 'FILTER' };
+          node.rasterize = { reason: "FILTER" };
         }
       }
 
       // FIX 3: Capture blend modes for Phase 4 rasterization
       // CRITICAL: All images with blend modes were missing this data
       const mixBlendMode = computed.mixBlendMode;
-      if (mixBlendMode && mixBlendMode !== 'normal') {
+      if (mixBlendMode && mixBlendMode !== "normal") {
         console.log(`🎨 [BLEND MODE] Captured blend mode: ${mixBlendMode}`);
         node.mixBlendMode = mixBlendMode;
         // Mark for rasterization if not already marked
         if (!node.rasterize) {
-          node.rasterize = { reason: 'BLEND_MODE' };
+          node.rasterize = { reason: "BLEND_MODE" };
         }
       }
 
@@ -8843,17 +8915,32 @@ export class DOMExtractor {
     height: number;
     mimeType?: string;
   }> {
-    try {
-      // CRITICAL FIX: Use window.postMessage to communicate with content script
-      // The injected script runs in the page context and doesn't have chrome.runtime access
-      // The content script will forward the request to the background script
+    // 1. Concurrency Limiter
+    // If we have too many active fetches, wait in queue
+    if (this.activeImageFetches >= 8) {
+      await new Promise<void>((resolve) => {
+        this.imageFetchQueue.push(resolve);
+      });
+    }
 
+    this.activeImageFetches++;
+
+    try {
       const requestId = `fetch_${Date.now()}_${Math.random()
         .toString(36)
         .substr(2, 9)}`;
 
-      return new Promise((resolve) => {
-        const timeout = setTimeout(() => {
+      // 2. Hard Timeout Wrap
+      // Ensure we don't wait forever for the background script
+      const timeoutMs = 15000; // 15s hard limit
+      const fetchPromise = new Promise<{
+        base64: string;
+        width: number;
+        height: number;
+        mimeType?: string;
+      }>((resolve) => {
+        // Setup timeout handler
+        const timeoutId = setTimeout(() => {
           console.warn(
             `⚠️ [FETCH_IMAGE] Timeout waiting for proxy response: ${url.substring(
               0,
@@ -8861,8 +8948,9 @@ export class DOMExtractor {
             )}...`
           );
           window.removeEventListener("message", messageHandler);
+          // Return empty on timeout
           resolve({ base64: "", width: 0, height: 0, mimeType: undefined });
-        }, 15000); // 15 second timeout
+        }, timeoutMs);
 
         const messageHandler = (event: MessageEvent) => {
           // Only accept messages from ourselves (window)
@@ -8872,17 +8960,15 @@ export class DOMExtractor {
             event.data?.type === "FETCH_IMAGE_PROXY_RESPONSE" &&
             event.data?.requestId === requestId
           ) {
-            clearTimeout(timeout);
+            clearTimeout(timeoutId);
             window.removeEventListener("message", messageHandler);
 
             if (event.data.success && event.data.data?.base64) {
               const base64 = event.data.data.base64;
-              console.log(
-                `✅ [FETCH_IMAGE] Successfully fetched via proxy: ${url.substring(
-                  0,
-                  80
-                )}... (${(base64.length / 1024).toFixed(1)}KB)`
-              );
+              /* Verbose log removed for performance
+               console.log(
+                `✅ [FETCH_IMAGE] Successfully fetched via proxy: ...`
+              ); */
               resolve({
                 base64,
                 width: event.data.data.width || 0,
@@ -8891,12 +8977,11 @@ export class DOMExtractor {
               });
             } else {
               const error = event.data.error || "Unknown error";
-              console.warn(
-                `⚠️ [FETCH_IMAGE] Proxy fetch failed: ${error} for ${url.substring(
-                  0,
-                  80
-                )}...`
-              );
+              this.imageDownloadFailures.push({
+                url,
+                reason: String(error),
+                phase: "proxy_response",
+              });
               resolve({ base64: "", width: 0, height: 0, mimeType: undefined });
             }
           }
@@ -8914,15 +8999,42 @@ export class DOMExtractor {
           "*"
         );
       });
+
+      // Race against the internal timeout (implied by the promise structure above,
+      // but explicitly checking failure recording here if needed)
+      const result = await fetchPromise;
+      if (!result.base64) {
+        // It might have failed silently or timed out; ensure recorded if not already
+        const alreadyRecorded = this.imageDownloadFailures.some(
+          (f) => f.url === url
+        );
+        if (!alreadyRecorded) {
+          this.imageDownloadFailures.push({
+            url,
+            reason: "Timeout or Empty Response",
+            phase: "proxy_fetch",
+          });
+        }
+      }
+      return result;
     } catch (error) {
       const errorMsg = error instanceof Error ? error.message : String(error);
       console.warn(
-        `⚠️ [FETCH_IMAGE] Exception in fetchImageViaBackgroundSafe: ${errorMsg} for ${url.substring(
-          0,
-          80
-        )}...`
+        `⚠️ [FETCH_IMAGE] Exception in fetchImageViaBackgroundSafe: ${errorMsg}`
       );
+      this.imageDownloadFailures.push({
+        url,
+        reason: errorMsg,
+        phase: "proxy_exception",
+      });
       return { base64: "", width: 0, height: 0, mimeType: undefined };
+    } finally {
+      // 3. Release Concurrency Slot
+      this.activeImageFetches--;
+      if (this.imageFetchQueue.length > 0) {
+        const next = this.imageFetchQueue.shift();
+        if (next) next();
+      }
     }
   }
 
@@ -10106,30 +10218,48 @@ export class DOMExtractor {
 
     // CRITICAL: Check for negative content dimensions (actual calculation error)
     if (contentDimensions.width < 0 || contentDimensions.height < 0) {
-      console.error(`❌ [BOX-SIZING] CRITICAL: Negative content dimensions detected:`, {
-        element: element.tagName,
-        className: element.className,
-        boxSizing,
-        visualDimensions,
-        contentDimensions,
-        borders,
-        paddings,
-      });
+      console.error(
+        `❌ [BOX-SIZING] CRITICAL: Negative content dimensions detected:`,
+        {
+          element: element.tagName,
+          className: element.className,
+          boxSizing,
+          visualDimensions,
+          contentDimensions,
+          borders,
+          paddings,
+        }
+      );
     }
 
     // IMPROVED: Only warn if borders/padding exceed 95% (reduced false positives)
     // Note: Some UI elements (like icons) legitimately have large padding relative to content
-    const totalHorizontalBorderPadding = borders.left + borders.right + paddings.left + paddings.right;
-    const totalVerticalBorderPadding = borders.top + borders.bottom + paddings.top + paddings.bottom;
+    const totalHorizontalBorderPadding =
+      borders.left + borders.right + paddings.left + paddings.right;
+    const totalVerticalBorderPadding =
+      borders.top + borders.bottom + paddings.top + paddings.bottom;
 
-    const horizontalRatio = visualDimensions.width > 0 ? totalHorizontalBorderPadding / visualDimensions.width : 0;
-    const verticalRatio = visualDimensions.height > 0 ? totalVerticalBorderPadding / visualDimensions.height : 0;
+    const horizontalRatio =
+      visualDimensions.width > 0
+        ? totalHorizontalBorderPadding / visualDimensions.width
+        : 0;
+    const verticalRatio =
+      visualDimensions.height > 0
+        ? totalVerticalBorderPadding / visualDimensions.height
+        : 0;
 
     // Only warn if BOTH dimensions exceed 99% (extremely rare, likely an actual error)
     // Increased from 95% to reduce noise - decorative borders often use high percentages legitimately
-    if (horizontalRatio > 0.99 && verticalRatio > 0.99 && visualDimensions.width > 0 && visualDimensions.height > 0) {
+    if (
+      horizontalRatio > 0.99 &&
+      verticalRatio > 0.99 &&
+      visualDimensions.width > 0 &&
+      visualDimensions.height > 0
+    ) {
       console.warn(
-        `⚠️ [BOX-SIZING] Extremely high border/padding ratio (${(Math.max(horizontalRatio, verticalRatio) * 100).toFixed(1)}%) - verify element:`,
+        `⚠️ [BOX-SIZING] Extremely high border/padding ratio (${(
+          Math.max(horizontalRatio, verticalRatio) * 100
+        ).toFixed(1)}%) - verify element:`,
         {
           element: element.tagName,
           className: element.className,
@@ -10391,14 +10521,19 @@ export class DOMExtractor {
    * Extract absolute transformation matrix from element's computed style
    * Returns a 2x3 affine matrix in CSS pixel coordinates
    */
-  private extractAbsoluteTransform(element: Element, computed: CSSStyleDeclaration): {
-    matrix: [number, number, number, number, number, number];
-    origin: { x: number; y: number };
-  } | undefined {
-    const transform = computed.transform || 'none';
-    const transformOrigin = computed.transformOrigin || '50% 50%';
-    
-    if (transform === 'none') {
+  private extractAbsoluteTransform(
+    element: Element,
+    computed: CSSStyleDeclaration
+  ):
+    | {
+        matrix: [number, number, number, number, number, number];
+        origin: { x: number; y: number };
+      }
+    | undefined {
+    const transform = computed.transform || "none";
+    const transformOrigin = computed.transformOrigin || "50% 50%";
+
+    if (transform === "none") {
       return undefined;
     }
 
@@ -10425,28 +10560,45 @@ export class DOMExtractor {
     // Handle matrix() and matrix3d() functions
     const matrixMatch = transform.match(/matrix(?:3d)?\(([^)]+)\)/);
     if (matrixMatch) {
-      const values = matrixMatch[1].split(',').map(v => parseFloat(v.trim()));
+      const values = matrixMatch[1].split(",").map((v) => parseFloat(v.trim()));
       if (values.length === 6) {
         // 2D matrix: [a, b, c, d, e, f]
-        console.log(`✅ [TRANSFORM PARSE] Successfully parsed 2D matrix: ${transform}`);
+        console.log(
+          `✅ [TRANSFORM PARSE] Successfully parsed 2D matrix: ${transform}`
+        );
         return values;
       } else if (values.length === 16) {
         // 3D matrix: extract 2D components [a, b, c, d, e, f] from 4x4 matrix
-        console.log(`✅ [TRANSFORM PARSE] Successfully parsed 3D matrix: ${transform}`);
-        return [values[0], values[1], values[4], values[5], values[12], values[13]];
+        console.log(
+          `✅ [TRANSFORM PARSE] Successfully parsed 3D matrix: ${transform}`
+        );
+        return [
+          values[0],
+          values[1],
+          values[4],
+          values[5],
+          values[12],
+          values[13],
+        ];
       } else {
         // FIX 4: Log unexpected matrix value count
-        console.warn(`⚠️ [TRANSFORM PARSE] Matrix has unexpected value count (${values.length}): ${transform}`);
+        console.warn(
+          `⚠️ [TRANSFORM PARSE] Matrix has unexpected value count (${values.length}): ${transform}`
+        );
       }
     }
 
     // Parse individual transform functions and compose matrix
     const result = this.composeTransformMatrix(transform);
     if (result) {
-      console.log(`✅ [TRANSFORM PARSE] Composed matrix from functions: ${transform}`);
+      console.log(
+        `✅ [TRANSFORM PARSE] Composed matrix from functions: ${transform}`
+      );
     } else {
       // FIX 4: Log parsing failure to help diagnose the 6 failed nodes
-      console.warn(`❌ [TRANSFORM PARSE] Failed to parse transform: ${transform}`);
+      console.warn(
+        `❌ [TRANSFORM PARSE] Failed to parse transform: ${transform}`
+      );
     }
     return result;
   }
@@ -10480,36 +10632,36 @@ export class DOMExtractor {
     if (!match) return null;
 
     const [, name, args] = match;
-    const values = args.split(',').map(v => parseFloat(v.trim()));
+    const values = args.split(",").map((v) => parseFloat(v.trim()));
 
     switch (name) {
-      case 'translate':
+      case "translate":
         return [1, 0, 0, 1, values[0] || 0, values[1] || 0];
-      case 'translateX':
+      case "translateX":
         return [1, 0, 0, 1, values[0] || 0, 0];
-      case 'translateY':
+      case "translateY":
         return [1, 0, 0, 1, 0, values[0] || 0];
-      case 'rotate': {
+      case "rotate": {
         const angle = values[0] || 0;
-        const rad = angle * Math.PI / 180;
+        const rad = (angle * Math.PI) / 180;
         const cos = Math.cos(rad);
         const sin = Math.sin(rad);
         return [cos, sin, -sin, cos, 0, 0];
       }
-      case 'scale':
+      case "scale":
         return [values[0] || 1, 0, 0, values[1] || values[0] || 1, 0, 0];
-      case 'scaleX':
+      case "scaleX":
         return [values[0] || 1, 0, 0, 1, 0, 0];
-      case 'scaleY':
+      case "scaleY":
         return [1, 0, 0, values[0] || 1, 0, 0];
-      case 'skewX': {
+      case "skewX": {
         const angle = values[0] || 0;
-        const tan = Math.tan(angle * Math.PI / 180);
+        const tan = Math.tan((angle * Math.PI) / 180);
         return [1, 0, tan, 1, 0, 0];
       }
-      case 'skewY': {
+      case "skewY": {
         const angle = values[0] || 0;
-        const tan = Math.tan(angle * Math.PI / 180);
+        const tan = Math.tan((angle * Math.PI) / 180);
         return [1, tan, 0, 1, 0, 0];
       }
       default:
@@ -10522,37 +10674,40 @@ export class DOMExtractor {
    */
   private multiplyMatrix2D(a: number[], b: number[]): number[] {
     return [
-      a[0] * b[0] + a[2] * b[1],           // a
-      a[1] * b[0] + a[3] * b[1],           // b  
-      a[0] * b[2] + a[2] * b[3],           // c
-      a[1] * b[2] + a[3] * b[3],           // d
-      a[0] * b[4] + a[2] * b[5] + a[4],    // tx
-      a[1] * b[4] + a[3] * b[5] + a[5]     // ty
+      a[0] * b[0] + a[2] * b[1], // a
+      a[1] * b[0] + a[3] * b[1], // b
+      a[0] * b[2] + a[2] * b[3], // c
+      a[1] * b[2] + a[3] * b[3], // d
+      a[0] * b[4] + a[2] * b[5] + a[4], // tx
+      a[1] * b[4] + a[3] * b[5] + a[5], // ty
     ];
   }
 
   /**
    * Parse transform-origin into normalized coordinates
    */
-  private parseTransformOrigin(transformOrigin: string, element: Element): { x: number; y: number } {
-    const parts = transformOrigin.split(' ');
+  private parseTransformOrigin(
+    transformOrigin: string,
+    element: Element
+  ): { x: number; y: number } {
+    const parts = transformOrigin.split(" ");
     const rect = element.getBoundingClientRect();
-    
+
     let x = 0.5; // default center
     let y = 0.5; // default center
 
     // Parse X coordinate
     if (parts[0]) {
       const xPart = parts[0].trim();
-      if (xPart.endsWith('%')) {
+      if (xPart.endsWith("%")) {
         x = parseFloat(xPart) / 100;
-      } else if (xPart.endsWith('px')) {
+      } else if (xPart.endsWith("px")) {
         x = parseFloat(xPart) / rect.width;
-      } else if (xPart === 'left') {
+      } else if (xPart === "left") {
         x = 0;
-      } else if (xPart === 'right') {
+      } else if (xPart === "right") {
         x = 1;
-      } else if (xPart === 'center') {
+      } else if (xPart === "center") {
         x = 0.5;
       }
     }
@@ -10560,15 +10715,15 @@ export class DOMExtractor {
     // Parse Y coordinate
     if (parts[1]) {
       const yPart = parts[1].trim();
-      if (yPart.endsWith('%')) {
+      if (yPart.endsWith("%")) {
         y = parseFloat(yPart) / 100;
-      } else if (yPart.endsWith('px')) {
+      } else if (yPart.endsWith("px")) {
         y = parseFloat(yPart) / rect.height;
-      } else if (yPart === 'top') {
+      } else if (yPart === "top") {
         y = 0;
-      } else if (yPart === 'bottom') {
+      } else if (yPart === "bottom") {
         y = 1;
-      } else if (yPart === 'center') {
+      } else if (yPart === "center") {
         y = 0.5;
       }
     }
@@ -10583,7 +10738,7 @@ export class DOMExtractor {
     // Try multiple methods to detect zoom
     const screen = window.screen;
     const viewport = (window as any).visualViewport;
-    
+
     if (viewport) {
       return viewport.scale || 1;
     }
@@ -10607,86 +10762,119 @@ export class DOMExtractor {
   private generateSchemaCompletionReport(schema: any): void {
     const stats = this.calculateSchemaStatistics(schema);
     const totalTime = Date.now() - this.extractionStartTime;
-    
-    console.log('\n🎯 ═══════════════════════════════════════════════════════════');
-    console.log('📊 CAPTURE COMPLETION REPORT');
-    console.log('═══════════════════════════════════════════════════════════');
-    
+
+    console.log(
+      "\n🎯 ═══════════════════════════════════════════════════════════"
+    );
+    console.log("📊 CAPTURE COMPLETION REPORT");
+    console.log("═══════════════════════════════════════════════════════════");
+
     // Page Information
     console.log(`📄 PAGE: ${window.location.href}`);
-    console.log(`📏 VIEWPORT: ${window.innerWidth}x${window.innerHeight} (DPR: ${window.devicePixelRatio || 1})`);
+    console.log(
+      `📏 VIEWPORT: ${window.innerWidth}x${window.innerHeight} (DPR: ${
+        window.devicePixelRatio || 1
+      })`
+    );
     console.log(`⏱️  TOTAL TIME: ${totalTime}ms`);
-    
+
     // Schema Dimensions & Structure
-    console.log('\n📐 SCHEMA DIMENSIONS:');
+    console.log("\n📐 SCHEMA DIMENSIONS:");
     console.log(`   Root Size: ${stats.rootWidth}x${stats.rootHeight}px`);
     console.log(`   Total Nodes: ${stats.totalNodes}`);
     console.log(`   Max Depth: ${stats.maxDepth} levels`);
-    console.log(`   Schema Size: ${(JSON.stringify(schema).length / 1024 / 1024).toFixed(2)}MB`);
-    
+    console.log(
+      `   Schema Size: ${(JSON.stringify(schema).length / 1024 / 1024).toFixed(
+        2
+      )}MB`
+    );
+
     // Node Type Breakdown
-    console.log('\n🏗️  NODE COMPOSITION:');
+    console.log("\n🏗️  NODE COMPOSITION:");
     Object.entries(stats.nodesByType).forEach(([type, count]) => {
-      const percentage = (((count as number) / stats.totalNodes) * 100).toFixed(1);
+      const percentage = (((count as number) / stats.totalNodes) * 100).toFixed(
+        1
+      );
       console.log(`   ${type}: ${count} (${percentage}%)`);
     });
-    
+
     // Transform & Layout Analysis
-    console.log('\n🎯 PIXEL-PERFECT FEATURES:');
-    console.log(`   Nodes with Transforms: ${stats.transformNodes} (${((stats.transformNodes / stats.totalNodes) * 100).toFixed(1)}%)`);
+    console.log("\n🎯 PIXEL-PERFECT FEATURES:");
+    console.log(
+      `   Nodes with Transforms: ${stats.transformNodes} (${(
+        (stats.transformNodes / stats.totalNodes) *
+        100
+      ).toFixed(1)}%)`
+    );
     console.log(`   Nodes with Local Size: ${stats.localSizeNodes}`);
     console.log(`   Capture Metadata: ${stats.captureMetadataNodes} nodes`);
     console.log(`   Box-sizing Data: ${stats.boxSizingNodes} nodes`);
-    
+
     // Layout & Auto Layout
-    console.log('\n📏 LAYOUT ANALYSIS:');
-    console.log(`   Auto Layout Applied: ${this.autoLayoutMetrics.autoLayoutAppliedSafe} nodes`);
-    console.log(`   Auto Layout Candidates: ${this.autoLayoutMetrics.autoLayoutCandidates} nodes`);
+    console.log("\n📏 LAYOUT ANALYSIS:");
+    console.log(
+      `   Auto Layout Applied: ${this.autoLayoutMetrics.autoLayoutAppliedSafe} nodes`
+    );
+    console.log(
+      `   Auto Layout Candidates: ${this.autoLayoutMetrics.autoLayoutCandidates} nodes`
+    );
     console.log(`   Flex Containers: ${stats.flexContainers}`);
     console.log(`   Grid Containers: ${stats.gridContainers}`);
-    
+
     // Assets & Media
-    console.log('\n🖼️  ASSETS:');
+    console.log("\n🖼️  ASSETS:");
     console.log(`   Images: ${stats.images}`);
     console.log(`   SVG Elements: ${stats.svgElements}`);
     console.log(`   Background Images: ${stats.backgroundImages}`);
     console.log(`   Font Families: ${stats.uniqueFonts} unique`);
-    
+
     // Interactive Elements
-    console.log('\n⚡ INTERACTIVE ELEMENTS:');
+    console.log("\n⚡ INTERACTIVE ELEMENTS:");
     console.log(`   Buttons: ${stats.buttons}`);
     console.log(`   Links: ${stats.links}`);
     console.log(`   Form Elements: ${stats.formElements}`);
     console.log(`   Interactive Total: ${stats.interactiveElements}`);
-    
+
     // Performance Metrics
-    console.log('\n⚡ PERFORMANCE:');
-    console.log(`   Nodes/second: ${Math.round(stats.totalNodes / (totalTime / 1000))}`);
-    console.log(`   Transform Accuracy: ${stats.transformAccuracy.toFixed(1)}%`);
+    console.log("\n⚡ PERFORMANCE:");
+    console.log(
+      `   Nodes/second: ${Math.round(stats.totalNodes / (totalTime / 1000))}`
+    );
+    console.log(
+      `   Transform Accuracy: ${stats.transformAccuracy.toFixed(1)}%`
+    );
     console.log(`   Memory Efficiency: ${stats.memoryEfficiency}`);
-    
+
     // Quality Indicators
-    console.log('\n✨ QUALITY INDICATORS:');
-    console.log(`   Pixel-Perfect Ready: ${stats.pixelPerfectReady ? '✅ YES' : '⚠️ PARTIAL'}`);
+    console.log("\n✨ QUALITY INDICATORS:");
+    console.log(
+      `   Pixel-Perfect Ready: ${
+        stats.pixelPerfectReady ? "✅ YES" : "⚠️ PARTIAL"
+      }`
+    );
     console.log(`   Layout Fidelity: ${stats.layoutFidelity}%`);
     console.log(`   Transform Coverage: ${stats.transformCoverage}%`);
-    
+
     // Warnings & Recommendations
     if (stats.warnings.length > 0) {
-      console.log('\n⚠️  WARNINGS:');
+      console.log("\n⚠️  WARNINGS:");
       stats.warnings.forEach((warning: string) => console.log(`   ${warning}`));
     }
-    
+
     if (stats.recommendations.length > 0) {
-      console.log('\n💡 RECOMMENDATIONS:');
+      console.log("\n💡 RECOMMENDATIONS:");
       stats.recommendations.forEach((rec: string) => console.log(`   ${rec}`));
     }
-    
-    console.log('═══════════════════════════════════════════════════════════');
-    console.log(`🎉 CAPTURE COMPLETE: ${stats.totalNodes} nodes processed successfully`);
-    console.log('═══════════════════════════════════════════════════════════\n');
+
+    console.log("═══════════════════════════════════════════════════════════");
+    console.log(
+      `🎉 CAPTURE COMPLETE: ${stats.totalNodes} nodes processed successfully`
+    );
+    console.log(
+      "═══════════════════════════════════════════════════════════\n"
+    );
   }
-  
+
   /**
    * Calculate comprehensive schema statistics
    */
@@ -10717,7 +10905,7 @@ export class DOMExtractor {
       layoutFidelity: 100,
       transformCoverage: 0,
       transformAccuracy: 100,
-      memoryEfficiency: 'Optimal'
+      memoryEfficiency: "Optimal",
     };
 
     // Root dimensions
@@ -10730,40 +10918,48 @@ export class DOMExtractor {
     const analyzeNode = (node: any, depth: number = 0) => {
       stats.totalNodes++;
       stats.maxDepth = Math.max(stats.maxDepth, depth);
-      
+
       // Node type tracking
-      const tagName = node.tagName?.toLowerCase() || 'unknown';
+      const tagName = node.tagName?.toLowerCase() || "unknown";
       stats.nodesByType[tagName] = (stats.nodesByType[tagName] || 0) + 1;
-      
+
       // Pixel-perfect features
       if (node.absoluteTransform) stats.transformNodes++;
       if (node.localSize) stats.localSizeNodes++;
       if (node.captureMetadata) stats.captureMetadataNodes++;
       if (node._boxSizingData) stats.boxSizingNodes++;
-      
+
       // Layout analysis
-      if (node.layout?.layoutContext?.display === 'flex') stats.flexContainers++;
-      if (node.layout?.layoutContext?.display === 'grid') stats.gridContainers++;
-      
+      if (node.layout?.layoutContext?.display === "flex")
+        stats.flexContainers++;
+      if (node.layout?.layoutContext?.display === "grid")
+        stats.gridContainers++;
+
       // Asset tracking
-      if (tagName === 'img') stats.images++;
-      if (tagName === 'svg') stats.svgElements++;
+      if (tagName === "img") stats.images++;
+      if (tagName === "svg") stats.svgElements++;
       if (node.imageHash || node.backgroundImage) stats.backgroundImages++;
-      
+
       // Font tracking
       if (node.styles?.fontFamily) {
-        const fonts = node.styles.fontFamily.split(',').map((f: string) => f.trim().replace(/['"]/g, ''));
+        const fonts = node.styles.fontFamily
+          .split(",")
+          .map((f: string) => f.trim().replace(/['"]/g, ""));
         fonts.forEach((font: string) => stats.uniqueFonts.add(font));
       }
-      
+
       // Interactive elements
-      if (tagName === 'button') stats.buttons++;
-      if (tagName === 'a') stats.links++;
-      if (['input', 'select', 'textarea', 'form'].includes(tagName)) stats.formElements++;
-      if (node.isInteractive || ['button', 'a', 'input', 'select'].includes(tagName)) {
+      if (tagName === "button") stats.buttons++;
+      if (tagName === "a") stats.links++;
+      if (["input", "select", "textarea", "form"].includes(tagName))
+        stats.formElements++;
+      if (
+        node.isInteractive ||
+        ["button", "a", "input", "select"].includes(tagName)
+      ) {
         stats.interactiveElements++;
       }
-      
+
       // Recurse to children
       if (node.children) {
         node.children.forEach((child: any) => analyzeNode(child, depth + 1));
@@ -10773,58 +10969,84 @@ export class DOMExtractor {
     if (schema.root) {
       analyzeNode(schema.root);
     } else if (schema.tree) {
-      console.warn('⚠️ [COMPLETION] Using schema.tree instead of schema.root (legacy format)');
+      console.warn(
+        "⚠️ [COMPLETION] Using schema.tree instead of schema.root (legacy format)"
+      );
       analyzeNode(schema.tree);
     } else {
-      console.warn('⚠️ [COMPLETION] No schema.root or schema.tree found - schema structure:', {
-        keys: Object.keys(schema),
-        hasNodes: !!schema.nodes,
-        hasData: !!schema.data
-      });
+      console.warn(
+        "⚠️ [COMPLETION] No schema.root or schema.tree found - schema structure:",
+        {
+          keys: Object.keys(schema),
+          hasNodes: !!schema.nodes,
+          hasData: !!schema.data,
+        }
+      );
     }
-    
-    console.log('📊 [COMPLETION] Final stats:', {
+
+    console.log("📊 [COMPLETION] Final stats:", {
       totalNodes: stats.totalNodes,
       transformNodes: stats.transformNodes,
       nodeTypes: Object.keys(stats.nodesByType),
-      schemaSize: `${(JSON.stringify(schema).length / 1024).toFixed(1)}KB`
+      schemaSize: `${(JSON.stringify(schema).length / 1024).toFixed(1)}KB`,
     });
 
     // Calculate quality metrics
-    stats.transformCoverage = stats.totalNodes > 0 
-      ? (stats.transformNodes / stats.totalNodes) * 100 
-      : 0;
-    
+    stats.transformCoverage =
+      stats.totalNodes > 0
+        ? (stats.transformNodes / stats.totalNodes) * 100
+        : 0;
+
     // Generate warnings and recommendations
     if (stats.transformNodes === 0) {
-      stats.warnings.push('No CSS transforms captured - check if page has animated elements');
-    }
-    
-    if (this.autoLayoutMetrics?.autoLayoutCandidates > this.autoLayoutMetrics?.autoLayoutAppliedSafe) {
-      stats.warnings.push('Some Auto Layout opportunities missed');
-      stats.layoutFidelity = Math.max(70, 100 - ((this.autoLayoutMetrics.autoLayoutCandidates - this.autoLayoutMetrics.autoLayoutAppliedSafe) * 5));
-    }
-    
-    if (stats.maxDepth > 20) {
-      stats.warnings.push('Deep nesting detected - may impact import performance');
-      stats.recommendations.push('Consider flattening deeply nested structures');
-    }
-    
-    if (stats.totalNodes > 1000) {
-      stats.recommendations.push('Large page detected - consider selective capture for better performance');
-      stats.memoryEfficiency = 'High Usage';
-    }
-    
-    if (stats.transformCoverage > 20) {
-      stats.recommendations.push('High transform usage detected - excellent for animated UI');
+      stats.warnings.push(
+        "No CSS transforms captured - check if page has animated elements"
+      );
     }
 
-    stats.pixelPerfectReady = stats.transformNodes > 0 || stats.localSizeNodes > 0;
+    if (
+      this.autoLayoutMetrics?.autoLayoutCandidates >
+      this.autoLayoutMetrics?.autoLayoutAppliedSafe
+    ) {
+      stats.warnings.push("Some Auto Layout opportunities missed");
+      stats.layoutFidelity = Math.max(
+        70,
+        100 -
+          (this.autoLayoutMetrics.autoLayoutCandidates -
+            this.autoLayoutMetrics.autoLayoutAppliedSafe) *
+            5
+      );
+    }
+
+    if (stats.maxDepth > 20) {
+      stats.warnings.push(
+        "Deep nesting detected - may impact import performance"
+      );
+      stats.recommendations.push(
+        "Consider flattening deeply nested structures"
+      );
+    }
+
+    if (stats.totalNodes > 1000) {
+      stats.recommendations.push(
+        "Large page detected - consider selective capture for better performance"
+      );
+      stats.memoryEfficiency = "High Usage";
+    }
+
+    if (stats.transformCoverage > 20) {
+      stats.recommendations.push(
+        "High transform usage detected - excellent for animated UI"
+      );
+    }
+
+    stats.pixelPerfectReady =
+      stats.transformNodes > 0 || stats.localSizeNodes > 0;
 
     return {
       ...stats,
       uniqueFonts: stats.uniqueFonts.size,
-      autoLayoutMetrics: this.autoLayoutMetrics
+      autoLayoutMetrics: this.autoLayoutMetrics,
     };
   }
 
@@ -10841,16 +11063,16 @@ export class DOMExtractor {
       /^drop-shadow\(/,
       /^brightness\(/,
       /^contrast\(/,
-      /^saturate\(/
+      /^saturate\(/,
     ];
 
     // Split filter into function calls (handles chained filters)
-    const functions = filter.split(/\)\s+/).map(f => f.trim() + ')');
+    const functions = filter.split(/\)\s+/).map((f) => f.trim() + ")");
 
     // Check each function - if ANY are non-representable, rasterize
-    return functions.some(fn => {
-      if (!fn || fn === ')') return false;
-      return !representable.some(pattern => pattern.test(fn));
+    return functions.some((fn) => {
+      if (!fn || fn === ")") return false;
+      return !representable.some((pattern) => pattern.test(fn));
     });
   }
 
@@ -10858,17 +11080,25 @@ export class DOMExtractor {
    * PHASE 5: Capture element screenshot for rasterization fallback
    * Stores base64 PNG data URL in node.rasterize.dataUrl
    */
-  private async captureElementForRasterization(element: Element, node: any): Promise<void> {
+  private async captureElementForRasterization(
+    element: Element,
+    node: any
+  ): Promise<void> {
     try {
-      const { captureElementScreenshot } = await import('./element-screenshot');
+      const { captureElementScreenshot } = await import("./element-screenshot");
       const dataUrl = await captureElementScreenshot(element);
 
       if (dataUrl && node.rasterize) {
         node.rasterize.dataUrl = dataUrl;
-        console.log(`[PHASE 5] Captured rasterization screenshot for ${element.tagName} (${node.rasterize.reason})`);
+        console.log(
+          `[PHASE 5] Captured rasterization screenshot for ${element.tagName} (${node.rasterize.reason})`
+        );
       }
     } catch (err) {
-      console.warn('[PHASE 5] Failed to capture element for rasterization:', err);
+      console.warn(
+        "[PHASE 5] Failed to capture element for rasterization:",
+        err
+      );
     }
   }
 }

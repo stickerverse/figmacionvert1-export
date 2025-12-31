@@ -1,3 +1,4 @@
+// Figma Plugin Main Entry Point
 import {
   handleImageTranscodeResult,
   handleWebpTranscodeResult,
@@ -22,6 +23,10 @@ import type { WebToFigmaSchema, AnalyzedNode } from "../../shared/schema";
 
 // Log the imported schema type at module load to verify import
 console.log("[SCHEMA IMPORT CHECK] WebToFigmaSchema type imported from shared/schema.ts");
+
+// BUILD ID - Verify correct plugin version is loaded
+const PLUGIN_BUILD_ID = "20251230_164022";
+console.log(`🔧 [PLUGIN BUILD ID] ${PLUGIN_BUILD_ID}`);
 
 // Type definitions for incoming data formats (extension → plugin)
 // Using 'any' for now to maintain compatibility with existing code

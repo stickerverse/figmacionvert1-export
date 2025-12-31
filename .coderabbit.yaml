@@ -1,7 +1,7 @@
 review:
   include:
     paths:
-      - figma-plugin/src/**
-      - chrome-extension/src/**
+      - figma-plugin/**
+      - chrome-extension/**
       - handoff-server.cjs
       - ./*
