@@ -631,20 +631,64 @@ app.use((req, _res, next) => {
   next();
 });
 
-app.use(
-  cors({
-    origin: true, // Reflect request origin to allow credentials
-    methods: ["GET", "POST", "OPTIONS"],
-    allowedHeaders: [
-      "Content-Type",
-      "Authorization",
-      "x-api-key",
-      "cache-control",
-    ],
-    credentials: true,
-    maxAge: 86400, // Cache preflight for 24 hours
-  })
-);
+  // SECURITY: CORS origin whitelist - restricts access to authorized origins only
+  const allowedOrigins = [
+    'https://www.figma.com',
+    'https://figma.com',
+    /^https:\/\/.*\.figma\.com$/, // All Figma subdomains
+    /^chrome-extension:\/\/[a-p]{32}$/, // Chrome extension IDs (32 chars a-p, base-16 mapping)
+    'http://localhost:8888', // Local development
+    'http://127.0.0.1:8888',
+  ];
+
+  // Development mode flag - set to false for production
+  const DEV_MODE = true;
+
+  app.use(
+    cors({
+      origin: (origin, callback) => {
+        // DEBUG: Log all CORS requests to identify what origins are being used
+        console.log('[CORS] Request origin:', origin || 'NO_ORIGIN');
+
+        // SECURITY: Only allow no-origin requests in development mode
+        // In production, no-origin can come from file://, sandboxes, or spoofed requests
+        if (!origin) {
+          if (DEV_MODE) {
+            return callback(null, true);
+          } else {
+            console.warn('[CORS] Blocked no-origin request in production mode');
+            return callback(new Error('Not allowed by CORS (no origin)'));
+          }
+        }
+
+        // Check if origin matches any allowed pattern
+        const isAllowed = allowedOrigins.some((allowedOrigin) => {
+          if (typeof allowedOrigin === 'string') {
+            return origin === allowedOrigin;
+          } else if (allowedOrigin instanceof RegExp) {
+            return allowedOrigin.test(origin);
+          }
+          return false;
+        });
+
+        if (isAllowed) {
+          callback(null, true);
+        } else {
+          console.warn(`[CORS] Blocked request from unauthorized origin: ${origin}`);
+          callback(new Error('Not allowed by CORS'));
+        }
+      },
+      methods: ["GET", "POST", "OPTIONS"],
+      allowedHeaders: [
+        "Content-Type",
+        "Authorization",
+        "x-api-key",
+        "cache-control",
+      ],
+      credentials: false, // Credentials not required for header-based auth
+      maxAge: 86400, // Cache preflight for 24 hours
+    })
+  );
 
 // Add Private Network Access headers manually
 app.use((req, res, next) => {

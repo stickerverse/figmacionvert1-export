@@ -1275,6 +1275,47 @@ console.log("If you see this, content-script.js is executing!");
     session.assertActive();
     const captures: any[] = [];
 
+    // CAPTURE SESSION GUARD: Monitor URL changes during capture
+    // Cancel session if SPA navigation is detected
+    const startUrl = window.location.href;
+    const navigationAbortController = new AbortController();
+    let navigationWatcher: ReturnType<typeof setInterval> | null = null;
+
+    const checkForNavigation = () => {
+      // Exit immediately if aborted
+      if (navigationAbortController.signal.aborted) {
+        if (navigationWatcher) {
+          clearInterval(navigationWatcher);
+          navigationWatcher = null;
+        }
+        return;
+      }
+
+      if (session.isCancelled) {
+        navigationAbortController.abort();
+        if (navigationWatcher) {
+          clearInterval(navigationWatcher);
+          navigationWatcher = null;
+        }
+        return;
+      }
+
+      if (window.location.href !== startUrl) {
+        console.warn(
+          `🛑 [NAVIGATION] URL changed during capture: ${startUrl} → ${window.location.href}`
+        );
+        session.cancel("CAPTURE_CANCELLED_NAVIGATION");
+        navigationAbortController.abort();
+        if (navigationWatcher) {
+          clearInterval(navigationWatcher);
+          navigationWatcher = null;
+        }
+      }
+    };
+
+    // Check every 500ms for URL changes (reduced from 100ms for better performance)
+    navigationWatcher = setInterval(checkForNavigation, 500);
+
     try {
       console.log("💉 Injecting script once for all viewports...");
       overlay.show("📦 Preparing capture...", "Initialization", 5);
@@ -1512,6 +1553,12 @@ console.log("If you see this, content-script.js is executing!");
       // Note: the background service worker already auto-enqueues on CAPTURE_COMPLETE.
       // Sending SEND_TO_HANDOFF here would enqueue the same capture a second time.
     } finally {
+      // Clean up navigation watcher - guaranteed cleanup via AbortController
+      navigationAbortController.abort();
+      if (navigationWatcher) {
+        clearInterval(navigationWatcher);
+        navigationWatcher = null;
+      }
       // Don't reset viewport - this was causing page refresh
       // The browser will naturally restore viewport when user navigates away
       console.log("📦 Capture pipeline complete - keeping current viewport");

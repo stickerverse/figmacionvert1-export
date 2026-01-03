@@ -416,7 +416,9 @@ export class EnhancedFigmaImporter {
     // Initialize diagnostic collector for fidelity debugging
     const sourceUrl = data?.url || data?.metadata?.url || "unknown";
     this.diagnosticCollector = new DiagnosticCollector(sourceUrl);
-    console.log("📊 [DIAGNOSTICS] Diagnostic collector initialized for import tracking");
+    console.log(
+      "📊 [DIAGNOSTICS] Diagnostic collector initialized for import tracking"
+    );
 
     // ENHANCED: Scale factor is now fixed at 1.0 because the extractor provides CSS pixels.
     // Legacy support for devicePixelRatio is kept for logging but NOT used for scaling coordinates.
@@ -890,6 +892,17 @@ export class EnhancedFigmaImporter {
         message: errorMessage,
         details: stackTrace,
       });
+
+      // Log the error but DO throw it for now to maintain original behavior
+      // while we investigate the root cause of the applyPositioning errors
+      console.error("❌ [IMPORT] CRITICAL: Import failed before completion");
+      console.error("❌ [IMPORT] Error details:", errorMessage);
+      console.error("❌ [IMPORT] Stack:", stackTrace);
+      console.error(
+        "❌ [IMPORT] Nodes created before failure:",
+        this.createdNodes.size
+      );
+      console.error("❌ [IMPORT] Failed nodes:", this.failedNodes.length);
 
       throw error;
     }
@@ -1625,7 +1638,12 @@ export class EnhancedFigmaImporter {
       console.log("  Keys:", Object.keys(this.data.root).slice(0, 20));
       console.log("  .type:", this.data.root.type);
       console.log("  .htmlTag:", this.data.root.htmlTag);
-      console.log("  .children type:", Array.isArray(this.data.root.children) ? "Array" : typeof this.data.root.children);
+      console.log(
+        "  .children type:",
+        Array.isArray(this.data.root.children)
+          ? "Array"
+          : typeof this.data.root.children
+      );
       console.log("  .children length:", this.data.root.children?.length);
       if (this.data.root.children?.length > 0) {
         console.log("  First child:", {
@@ -1661,7 +1679,9 @@ export class EnhancedFigmaImporter {
 
     // BACKWARDS COMPATIBILITY: Support both schema v2 (root) and v1 (tree)
     if (!this.data.root && !this.data.tree) {
-      throw new Error("No root data available (expected 'root' or 'tree' field in schema)");
+      throw new Error(
+        "No root data available (expected 'root' or 'tree' field in schema)"
+      );
     }
 
     // BACKWARDS COMPATIBILITY: Support both schema v2 (root) and v1 (tree)
@@ -1670,12 +1690,14 @@ export class EnhancedFigmaImporter {
     if (!rootNode) {
       throw new Error(
         `CRITICAL: No root node found in schema. ` +
-        `Expected 'root' (schema v2) or 'tree' (schema v1), but got: ${Object.keys(this.data || {})}`
+          `Expected 'root' (schema v2) or 'tree' (schema v1), but got: ${Object.keys(
+            this.data || {}
+          )}`
       );
     }
 
     console.log("🔍 [SCHEMA] Root node structure:", {
-      field: this.data.root ? 'root' : 'tree',
+      field: this.data.root ? "root" : "tree",
       type: rootNode.type,
       htmlTag: rootNode.htmlTag,
       hasChildren: !!rootNode.children,
@@ -1697,12 +1719,16 @@ export class EnhancedFigmaImporter {
         type: rootNode?.type,
         htmlTag: rootNode?.htmlTag,
         hasChildren: !!rootNode?.children,
-        childrenType: Array.isArray(rootNode?.children) ? 'array' : typeof rootNode?.children,
+        childrenType: Array.isArray(rootNode?.children)
+          ? "array"
+          : typeof rootNode?.children,
         childCount: rootNode?.children?.length,
         rootKeys: Object.keys(rootNode || {}),
       });
 
-      console.warn("⚠️ Proceeding with 0 nodes - this will likely result in blank frame");
+      console.warn(
+        "⚠️ Proceeding with 0 nodes - this will likely result in blank frame"
+      );
     }
 
     this.postProgress(`Pre-analyzing schema...`, 5);
@@ -2037,13 +2063,23 @@ export class EnhancedFigmaImporter {
         );
 
         // FIDELITY FIX: Sort children by z-index before building
-        const sortedChildren = (bodyNode.children || []).sort((a: any, b: any) => {
-          const zA = typeof a.zIndex === 'number' ? a.zIndex :
-                    (a.layoutContext?.zIndex && a.layoutContext.zIndex !== 'auto' ? parseInt(a.layoutContext.zIndex, 10) : 0);
-          const zB = typeof b.zIndex === 'number' ? b.zIndex :
-                    (b.layoutContext?.zIndex && b.layoutContext.zIndex !== 'auto' ? parseInt(b.layoutContext.zIndex, 10) : 0);
-          return zA - zB;
-        });
+        const sortedChildren = (bodyNode.children || []).sort(
+          (a: any, b: any) => {
+            const zA =
+              typeof a.zIndex === "number"
+                ? a.zIndex
+                : a.layoutContext?.zIndex && a.layoutContext.zIndex !== "auto"
+                ? parseInt(a.layoutContext.zIndex, 10)
+                : 0;
+            const zB =
+              typeof b.zIndex === "number"
+                ? b.zIndex
+                : b.layoutContext?.zIndex && b.layoutContext.zIndex !== "auto"
+                ? parseInt(b.layoutContext.zIndex, 10)
+                : 0;
+            return zA - zB;
+          }
+        );
 
         for (const child of sortedChildren) {
           const result = await buildHierarchy(child, parentFrame);
@@ -2072,7 +2108,9 @@ export class EnhancedFigmaImporter {
               `This will result in a blank white frame. Check console above for specific validation/creation errors. ` +
               `Failed nodes tracked in this.failedNodes (${this.failedNodes.length} total).`
           );
-          console.warn(`⚠️ [GRACEFUL] Continuing import to preserve partial results for debugging`);
+          console.warn(
+            `⚠️ [GRACEFUL] Continuing import to preserve partial results for debugging`
+          );
         }
       } else {
         console.log(`[DEBUG] Building single bodyNode directly...`);
@@ -2085,7 +2123,9 @@ export class EnhancedFigmaImporter {
             hasLayout: !!bodyNode.layout,
           });
           // GRACEFUL FAILURE: Don't throw - allow partial imports to persist for validation
-          console.warn(`⚠️ [GRACEFUL] Continuing import despite root bodyNode failure`);
+          console.warn(
+            `⚠️ [GRACEFUL] Continuing import despite root bodyNode failure`
+          );
         }
       }
 
@@ -2104,7 +2144,9 @@ export class EnhancedFigmaImporter {
           hasLayout: !!treeToBuild.layout,
         });
         // GRACEFUL FAILURE: Don't throw - allow partial imports to persist for validation
-        console.warn(`⚠️ [GRACEFUL] Continuing import despite root tree node failure`);
+        console.warn(
+          `⚠️ [GRACEFUL] Continuing import despite root tree node failure`
+        );
       }
 
       console.log(
@@ -3577,12 +3619,32 @@ export class EnhancedFigmaImporter {
       verification: report,
     });
 
-    // User notification
-    if (report.failedElements > 0) {
-      figma.notify(
-        `⚠️ Import complete: ${report.successfulElements} successful, ${report.failedElements} failed`,
-        { timeout: 5000 }
-      );
+    // Get style operation statistics for user warning
+    const styleStats = this.nodeBuilder.getStyleOperationStats();
+    const styleFailureRate = styleStats.failureRate;
+    const hasHighStyleFailureRate = styleFailureRate > 0.1; // >10% failure rate
+
+    // User notification with style operation warnings
+    if (report.failedElements > 0 || hasHighStyleFailureRate) {
+      let message = `⚠️ Import complete: ${report.successfulElements} successful`;
+
+      if (report.failedElements > 0) {
+        message += `, ${report.failedElements} failed`;
+      }
+
+      if (hasHighStyleFailureRate) {
+        const percentFailed = Math.round(styleFailureRate * 100);
+        message += `. ${percentFailed}% of style operations failed`;
+        console.warn(
+          `⚠️ [STYLE_OPERATIONS] High failure rate detected:`,
+          styleStats
+        );
+        console.warn(
+          `⚠️ [STYLE_OPERATIONS] This may indicate schema issues or incompatible CSS properties. Check console for details.`
+        );
+      }
+
+      figma.notify(message + '. See console for details.', { timeout: 6000 });
     } else {
       figma.notify(
         `✅ Import complete: ${report.successfulElements} elements created!`
@@ -3640,7 +3702,9 @@ export class EnhancedFigmaImporter {
 
     const traverse = (node: any, depth: number = 0) => {
       if (!node) {
-        console.log(`🔬 [analyzeSchema traverse] Skipping null/undefined node at depth ${depth}`);
+        console.log(
+          `🔬 [analyzeSchema traverse] Skipping null/undefined node at depth ${depth}`
+        );
         return;
       }
 
@@ -3648,13 +3712,16 @@ export class EnhancedFigmaImporter {
 
       // 🚨 EMERGENCY: Log first few nodes
       if (totalNodes <= 3) {
-        console.log(`🔬 [analyzeSchema traverse] Node ${totalNodes} at depth ${depth}:`, {
-          type: node.type,
-          htmlTag: node.htmlTag,
-          id: node.id,
-          hasChildren: !!node.children,
-          childrenLength: node.children?.length,
-        });
+        console.log(
+          `🔬 [analyzeSchema traverse] Node ${totalNodes} at depth ${depth}:`,
+          {
+            type: node.type,
+            htmlTag: node.htmlTag,
+            id: node.id,
+            hasChildren: !!node.children,
+            childrenLength: node.children?.length,
+          }
+        );
       }
 
       maxDepth = Math.max(maxDepth, depth);
@@ -3715,11 +3782,14 @@ export class EnhancedFigmaImporter {
       if (Array.isArray(node.children)) {
         node.children.forEach((child: any) => traverse(child, depth + 1));
       } else if (node.children !== undefined && node.children !== null) {
-        console.log(`⚠️ [analyzeSchema traverse] Node has non-array children at depth ${depth}:`, {
-          type: node.type,
-          childrenType: typeof node.children,
-          childrenValue: node.children,
-        });
+        console.log(
+          `⚠️ [analyzeSchema traverse] Node has non-array children at depth ${depth}:`,
+          {
+            type: node.type,
+            childrenType: typeof node.children,
+            childrenValue: node.children,
+          }
+        );
       }
     };
 
@@ -3959,16 +4029,25 @@ export class EnhancedFigmaImporter {
     console.log("=".repeat(80));
 
     // Count total schema nodes from the original data
-    const totalSchemaNodes = this.countSchemaNodes(this.data.root || this.data.tree);
+    const totalSchemaNodes = this.countSchemaNodes(
+      this.data.root || this.data.tree
+    );
     const successfulNodes = this.createdNodes.size;
     const failedNodes = this.failedNodes.length;
-    const skippedNodes = Math.max(0, totalSchemaNodes - successfulNodes - failedNodes);
+    const skippedNodes = Math.max(
+      0,
+      totalSchemaNodes - successfulNodes - failedNodes
+    );
 
     console.log(`📊 Total schema nodes received: ${totalSchemaNodes}`);
     console.log(`✅ Successfully created: ${successfulNodes}`);
     console.log(`⏭️  Skipped (no error): ${skippedNodes}`);
     console.log(`❌ Failed (with error): ${failedNodes}`);
-    console.log(`📈 Success rate: ${((successfulNodes / totalSchemaNodes) * 100).toFixed(1)}%`);
+    console.log(
+      `📈 Success rate: ${((successfulNodes / totalSchemaNodes) * 100).toFixed(
+        1
+      )}%`
+    );
 
     // Group failures by reason code
     const failuresByReason = new Map<NodeFailureReason, FailedNodeReport[]>();
@@ -3988,10 +4067,18 @@ export class EnhancedFigmaImporter {
         console.log(`  ${reason}: ${failures.length} nodes`);
         // Log first occurrence with details
         const first = failures[0];
-        console.log(`    Example: id=${first.id}, type=${first.type}, name=${first.nodeData?.name || "N/A"}`);
-        console.log(`    hasLayout=${first.hasLayout}, hasRect=${first.hasRect}`);
+        console.log(
+          `    Example: id=${first.id}, type=${first.type}, name=${
+            first.nodeData?.name || "N/A"
+          }`
+        );
+        console.log(
+          `    hasLayout=${first.hasLayout}, hasRect=${first.hasRect}`
+        );
         if (first.geometry) {
-          console.log(`    geometry: w=${first.geometry.width}, h=${first.geometry.height}`);
+          console.log(
+            `    geometry: w=${first.geometry.width}, h=${first.geometry.height}`
+          );
         }
         if (first.stack) {
           const stackLines = first.stack.split("\n").slice(0, 3);
@@ -4096,34 +4183,66 @@ export class EnhancedFigmaImporter {
       const diagnosticExport = this.diagnosticCollector.export();
 
       // Log summary to console
-      console.log("\n📊 ═══════════════════════════════════════════════════════════");
+      console.log(
+        "\n📊 ═══════════════════════════════════════════════════════════"
+      );
       console.log("🔬 DIAGNOSTIC EXPORT SUMMARY");
-      console.log("═══════════════════════════════════════════════════════════");
+      console.log(
+        "═══════════════════════════════════════════════════════════"
+      );
       console.log(`Import ID: ${diagnosticExport.importId}`);
       console.log(`Timestamp: ${diagnosticExport.timestamp}`);
       console.log(`Source URL: ${diagnosticExport.sourceUrl}`);
       console.log("\n📈 NODE STATISTICS:");
       console.log(`   Total Nodes: ${diagnosticExport.summary.totalNodes}`);
-      console.log(`   Successful Nodes: ${diagnosticExport.summary.successfulNodes}`);
-      console.log(`   Failed Nodes: ${diagnosticExport.summary.failedNodes.length}`);
-      console.log(`   White Blank Frames: ${diagnosticExport.summary.whiteBlankFrames.length}`);
-      console.log(`   Rasterized Nodes: ${diagnosticExport.summary.rasterizedNodes}`);
-      console.log(`   Auto Layout Nodes: ${diagnosticExport.summary.autoLayoutNodes}`);
-      console.log(`   Transformed Nodes: ${diagnosticExport.summary.transformedNodes}`);
-      console.log(`   Early Returns Detected: ${diagnosticExport.summary.earlyReturns.length}`);
-      console.log(`   Critical Failures: ${diagnosticExport.summary.criticalFailures}`);
+      console.log(
+        `   Successful Nodes: ${diagnosticExport.summary.successfulNodes}`
+      );
+      console.log(
+        `   Failed Nodes: ${diagnosticExport.summary.failedNodes.length}`
+      );
+      console.log(
+        `   White Blank Frames: ${diagnosticExport.summary.whiteBlankFrames.length}`
+      );
+      console.log(
+        `   Rasterized Nodes: ${diagnosticExport.summary.rasterizedNodes}`
+      );
+      console.log(
+        `   Auto Layout Nodes: ${diagnosticExport.summary.autoLayoutNodes}`
+      );
+      console.log(
+        `   Transformed Nodes: ${diagnosticExport.summary.transformedNodes}`
+      );
+      console.log(
+        `   Early Returns Detected: ${diagnosticExport.summary.earlyReturns.length}`
+      );
+      console.log(
+        `   Critical Failures: ${diagnosticExport.summary.criticalFailures}`
+      );
 
       if (diagnosticExport.performanceMetrics) {
         console.log("\n⏱️  PERFORMANCE:");
-        console.log(`   Total Import Duration: ${diagnosticExport.performanceMetrics.totalImportDurationMs}ms`);
-        console.log(`   Average Node Build Time: ${diagnosticExport.performanceMetrics.averageNodeBuildTimeMs.toFixed(2)}ms`);
-        console.log(`   Rasterization Time: ${diagnosticExport.performanceMetrics.rasterizationTimeMs}ms`);
+        console.log(
+          `   Total Import Duration: ${diagnosticExport.performanceMetrics.totalImportDurationMs}ms`
+        );
+        console.log(
+          `   Average Node Build Time: ${diagnosticExport.performanceMetrics.averageNodeBuildTimeMs.toFixed(
+            2
+          )}ms`
+        );
+        console.log(
+          `   Rasterization Time: ${diagnosticExport.performanceMetrics.rasterizationTimeMs}ms`
+        );
       }
 
       console.log("\n💾 EXPORT:");
-      console.log(`   Diagnostic data collected for ${diagnosticExport.nodeDetails.length} nodes`);
+      console.log(
+        `   Diagnostic data collected for ${diagnosticExport.nodeDetails.length} nodes`
+      );
       console.log(`   Use figma.ui.postMessage to export full JSON`);
-      console.log("═══════════════════════════════════════════════════════════\n");
+      console.log(
+        "═══════════════════════════════════════════════════════════\n"
+      );
 
       // Post diagnostic data to UI for download
       figma.ui.postMessage({
@@ -4134,7 +4253,6 @@ export class EnhancedFigmaImporter {
       // Also log the full JSON to console (can be large, but useful for debugging)
       console.log("📋 Full diagnostic data (copy from console):");
       console.log(JSON.stringify(diagnosticExport, null, 2));
-
     } catch (error) {
       console.error("❌ Failed to export diagnostic report:", error);
     }

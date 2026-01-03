@@ -194,6 +194,8 @@ export interface PageMetadata {
   extractedNodes?: number;
   extractionGaps?: Array<{ element: any; parentId: string }>;
   imageDownloadFailures?: Array<{ url: string; reason: string; phase: string }>;
+  // PIXEL-PERFECT FIX: Store captured scroll offset for consistent coordinates
+  scrollOffset?: { top: number; left: number };
 }
 
 export interface CaptureOptions {

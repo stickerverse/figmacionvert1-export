@@ -12,6 +12,25 @@ import {
 } from "./transform-parser";
 import { ProfessionalLayoutSolver } from "./layout-solver";
 
+// DEBUG FLAG: Show magenta placeholder fills when fill extraction fails
+// Set to true ONLY for debugging fill issues. OFF by default for pixel-perfect output.
+const DEBUG_SHOW_FILL_PLACEHOLDERS = false;
+
+/**
+ * Custom error for schema validation failures
+ * Allows type-safe error handling instead of fragile string matching
+ */
+export class SchemaValidationError extends Error {
+  constructor(
+    message: string,
+    public readonly nodeId?: string,
+    public readonly fieldName?: string
+  ) {
+    super(message);
+    this.name = 'SchemaValidationError';
+  }
+}
+
 type SceneNodeWithGeometry = SceneNode & GeometryMixin;
 
 interface DiagnosticReport {
@@ -126,6 +145,14 @@ export class NodeBuilder {
   // ENHANCED: Scale factor for retina/DPI correction
   private scaleFactor: number = 1;
 
+  // TELEMETRY: Track style operation failures for user warning
+  private styleOperationStats = {
+    totalOperations: 0,
+    failedOperations: 0,
+    failedValidations: 0,
+    failures: [] as { nodeId: string; operation: string; error: string }[],
+  };
+
   constructor(
     private styleManager: StyleManager,
     private componentManager: ComponentManager,
@@ -142,10 +169,27 @@ export class NodeBuilder {
     console.log(
       `[NODE_BUILDER] Initialized with pixel-perfect transform system (scaleFactor: ${this.scaleFactor})`
     );
+
+    // Initialize standard layout solver fallback
+    this.professionalLayoutSolver = new ProfessionalLayoutSolver();
   }
 
   setAssets(assets: any): void {
     this.assets = assets;
+  }
+
+  /**
+   * Get style operation statistics for telemetry and user warnings
+   */
+  getStyleOperationStats() {
+    return {
+      ...this.styleOperationStats,
+      failureRate:
+        this.styleOperationStats.totalOperations > 0
+          ? this.styleOperationStats.failedOperations /
+            this.styleOperationStats.totalOperations
+          : 0,
+    };
   }
 
   /**
@@ -157,8 +201,27 @@ export class NodeBuilder {
    */
   private validateNodeData(data: any): ValidatedNodeData {
     const nodeId = data.id || "unknown";
-    const rawWidth = this.validateNumber(data.layout?.width, 1);
-    const rawHeight = this.validateNumber(data.layout?.height, 1);
+
+    // FAIL-FAST: Throw error if critical layout data is missing
+    // This prevents silent fallbacks that mask upstream schema validation failures
+    if (!data.layout || typeof data.layout !== 'object') {
+      console.error('❌ [VALIDATION] Critical layout data missing:', {
+        nodeId,
+        nodeName: data.name,
+        nodeType: data.type,
+        hasLayout: !!data.layout,
+        layoutType: typeof data.layout,
+        availableKeys: Object.keys(data || {}),
+      });
+      throw new SchemaValidationError(
+        `Missing required field 'layout'`,
+        nodeId,
+        'layout'
+      );
+    }
+
+    const rawWidth = this.validateNumber(data.layout.width, 1);
+    const rawHeight = this.validateNumber(data.layout.height, 1);
     const dimensions = this.validateDimensions(rawWidth, rawHeight, nodeId);
 
     // PROFESSIONAL: Apply layout validation and correction
@@ -883,9 +946,10 @@ export class NodeBuilder {
     const frame = figma.createFrame();
     frame.name = data.name || "Frame";
     frame.resize(
-      Math.max(this.roundForPixelPerfection(data.layout.width || 1), 1),
-      Math.max(this.roundForPixelPerfection(data.layout.height || 1), 1)
+      Math.max(this.roundForPixelPerfection(data.layout?.width || 1), 1),
+      Math.max(this.roundForPixelPerfection(data.layout?.height || 1), 1)
     );
+    frame.fills = []; // Start transparent
     return frame;
   }
 
@@ -893,9 +957,10 @@ export class NodeBuilder {
     const rect = figma.createRectangle();
     rect.name = data.name || "Rectangle";
     rect.resize(
-      Math.max(this.roundForPixelPerfection(data.layout.width || 1), 1),
-      Math.max(this.roundForPixelPerfection(data.layout.height || 1), 1)
+      Math.max(this.roundForPixelPerfection(data.layout?.width || 1), 1),
+      Math.max(this.roundForPixelPerfection(data.layout?.height || 1), 1)
     );
+    rect.fills = []; // Start transparent
     rect.strokes = [];
     rect.effects = [];
     return rect;
@@ -1078,8 +1143,8 @@ export class NodeBuilder {
         const placeholder = figma.createRectangle();
         placeholder.name = `${data.name || "Text"} (font failed)`;
         placeholder.resize(
-          Math.max(this.roundForPixelPerfection(data.layout.width || 100), 1),
-          Math.max(this.roundForPixelPerfection(data.layout.height || 20), 1)
+          Math.max(this.roundForPixelPerfection(data.layout?.width || 100), 1),
+          Math.max(this.roundForPixelPerfection(data.layout?.height || 20), 1)
         );
         placeholder.fills = [
           { type: "SOLID", color: { r: 0.9, g: 0.9, b: 0.9 } },
@@ -1736,8 +1801,8 @@ export class NodeBuilder {
       const frame = figma.createFrame();
       frame.name = data.name || "Video";
       frame.resize(
-        Math.max(this.roundForPixelPerfection(data.layout.width || 1), 1),
-        Math.max(this.roundForPixelPerfection(data.layout.height || 1), 1)
+        Math.max(this.roundForPixelPerfection(data.layout?.width || 1), 1),
+        Math.max(this.roundForPixelPerfection(data.layout?.height || 1), 1)
       );
       frame.fills = [];
 
@@ -1755,11 +1820,12 @@ export class NodeBuilder {
       ];
       playIcon.strokeWeight = 1;
 
-      const iconSize = Math.min(data.layout.width, data.layout.height) * 0.2;
+      const iconSize =
+        Math.min(data.layout?.width || 100, data.layout?.height || 100) * 0.2;
       const scale = iconSize / 24;
       playIcon.resize(24 * scale, 24 * scale);
-      playIcon.x = (data.layout.width - playIcon.width) / 2;
-      playIcon.y = (data.layout.height - playIcon.height) / 2;
+      playIcon.x = ((data.layout?.width || 100) - playIcon.width) / 2;
+      playIcon.y = ((data.layout?.height || 100) - playIcon.height) / 2;
 
       // AI Enhancement: Add OCR text overlay if available
       if (data.ocrText && data.hasOCRText && data.ocrConfidence > 0.7) {
@@ -1768,7 +1834,8 @@ export class NodeBuilder {
           const ocrTextNode = figma.createText();
           ocrTextNode.characters = data.ocrText.substring(0, 200); // Limit length
           ocrTextNode.fontSize =
-            Math.min(data.layout.width, data.layout.height) * 0.05;
+            Math.min(data.layout?.width || 100, data.layout?.height || 100) *
+            0.05;
           ocrTextNode.fills = [{ type: "SOLID", color: { r: 1, g: 1, b: 1 } }];
           ocrTextNode.x = 10;
           ocrTextNode.y = 10;
@@ -1793,8 +1860,8 @@ export class NodeBuilder {
 
       const circle = figma.createEllipse();
       circle.resize(iconSize * 2, iconSize * 2);
-      circle.x = (data.layout.width - circle.width) / 2;
-      circle.y = (data.layout.height - circle.height) / 2;
+      circle.x = ((data.layout?.width || 100) - circle.width) / 2;
+      circle.y = ((data.layout?.height || 100) - circle.height) / 2;
       circle.fills = [
         { type: "SOLID", color: { r: 0, g: 0, b: 0 }, opacity: 0.5 },
       ];
@@ -1809,8 +1876,8 @@ export class NodeBuilder {
     const rect = figma.createRectangle();
     rect.name = data.name || "Image";
     rect.resize(
-      Math.max(this.roundForPixelPerfection(data.layout.width || 1), 1),
-      Math.max(this.roundForPixelPerfection(data.layout.height || 1), 1)
+      Math.max(this.roundForPixelPerfection(data.layout?.width || 1), 1),
+      Math.max(this.roundForPixelPerfection(data.layout?.height || 1), 1)
     );
 
     // 🔥 CRITICAL: schema uses imageHash – prefer that, but still support imageAssetId.
@@ -2166,9 +2233,10 @@ export class NodeBuilder {
     const component = figma.createComponent();
     component.name = data.name || "Component";
     component.resize(
-      Math.max(this.roundForPixelPerfection(data.layout.width || 1), 1),
-      Math.max(this.roundForPixelPerfection(data.layout.height || 1), 1)
+      Math.max(this.roundForPixelPerfection(data.layout?.width || 1), 1),
+      Math.max(this.roundForPixelPerfection(data.layout?.height || 1), 1)
     );
+    component.fills = []; // Start transparent
     return component;
   }
 
@@ -2198,61 +2266,141 @@ export class NodeBuilder {
     data: any,
     meta: { reuseComponent: boolean }
   ): Promise<void> {
+    // Helper to safely execute operations with isolated error handling
+    const safeExec = async (opName: string, op: () => void | Promise<void>) => {
+      this.styleOperationStats.totalOperations++;
+      try {
+        await op();
+      } catch (e) {
+        this.styleOperationStats.failedOperations++;
+        const msg = e instanceof Error ? e.message : String(e);
+        console.warn(`⚠️ [${opName}] failed for ${node.name}: ${msg}`);
+
+        // Track detailed failure info (limit to 100 to prevent memory issues)
+        if (this.styleOperationStats.failures.length < 100) {
+          this.styleOperationStats.failures.push({
+            nodeId: data.id || 'unknown',
+            operation: opName,
+            error: msg,
+          });
+        }
+      }
+    };
+
     try {
       node.name = data.name || node.name;
 
       // CRITICAL FIX: Validate and sanitize all data before applying
-      const validatedData = this.validateNodeData(data);
+      // FAIL-FAST: Schema validation errors are re-thrown (missing layout, etc.)
+      // This ensures broken nodes fail early instead of producing downstream issues
+      let validatedData: any;
+      try {
+        validatedData = this.validateNodeData(data);
+      } catch (validationErr) {
+        this.styleOperationStats.failedValidations++;
 
-      // SAFETY: Runtime type guard for each method call to prevent "not a function" errors
-      if (typeof this.applyPositioning === 'function') {
-        this.applyPositioning(node, validatedData);
-      } else {
-        console.warn(`⚠️ [SAFETY] applyPositioning is not a function, skipping`);
+        // Re-throw schema validation errors (missing required fields)
+        // These indicate upstream extraction/serialization failure
+        if (validationErr instanceof SchemaValidationError) {
+          console.error(
+            `❌ [SCHEMA] Node "${data.name}" missing field: ${validationErr.fieldName}`
+          );
+          throw validationErr; // Re-throw to fail node creation
+        }
+
+        // For other validation issues, log and attempt to continue with raw data
+        // (This allows minor paint/style issues to not block entire node)
+        console.warn(
+          `⚠️ [VALIDATION] Non-critical validation issue for ${data.name}, using raw data:`,
+          validationErr
+        );
+        validatedData = data;
       }
 
-      if (typeof this.applyCommonStyles === 'function') {
-        await this.applyCommonStyles(node, validatedData);
-      } else {
-        console.warn(`⚠️ [SAFETY] applyCommonStyles is not a function, skipping`);
-      }
+      // SAFETY: Each operation wrapped for isolation - if one fails, others still run
+      await safeExec("applyPositioning", () => {
+        if (typeof this.applyPositioning === "function") {
+          this.applyPositioning(node, validatedData);
+        }
+      });
+
+      // CRITICAL: applyCommonStyles applies fills - must be isolated
+      await safeExec("applyCommonStyles", async () => {
+        if (typeof this.applyCommonStyles === "function") {
+          await this.applyCommonStyles(node, validatedData);
+        }
+      });
 
       // Only try to convert CSS Grid → Auto Layout if auto-layout mode is enabled
       if (this.options?.applyAutoLayout) {
-        if (data.autoLayout && node.type === "FRAME" && typeof this.applyAutoLayout === 'function') {
-          this.applyAutoLayout(node as FrameNode, data.autoLayout);
-        }
-        if (typeof this.applyGridLayoutMetadata === 'function') {
-          this.applyGridLayoutMetadata(node, data);
-        }
+        await safeExec("applyAutoLayout", () => {
+          if (
+            data.autoLayout &&
+            node.type === "FRAME" &&
+            typeof this.applyAutoLayout === "function"
+          ) {
+            this.applyAutoLayout(node as FrameNode, data.autoLayout);
+          }
+        });
+        await safeExec("applyGridLayoutMetadata", () => {
+          if (typeof this.applyGridLayoutMetadata === "function") {
+            this.applyGridLayoutMetadata(node, data);
+          }
+        });
       }
 
-      if (typeof this.applyOverflow === 'function') {
-        this.applyOverflow(node, data);
-      }
-      if (typeof this.applyOpacity === 'function') {
-        this.applyOpacity(node, data);
-      }
-      if (typeof this.applyVisibility === 'function') {
-        this.applyVisibility(node, data);
-      }
-      if (typeof this.applyFilters === 'function') {
-        this.applyFilters(node, data);
-      }
-      if (typeof this.applyMetadata === 'function') {
-        this.applyMetadata(node, data, meta);
-      }
+      await safeExec("applyOverflow", () => {
+        if (typeof this.applyOverflow === "function") {
+          this.applyOverflow(node, data);
+        }
+      });
+      await safeExec("applyOpacity", () => {
+        if (typeof this.applyOpacity === "function") {
+          this.applyOpacity(node, data);
+        }
+      });
+      await safeExec("applyVisibility", () => {
+        if (typeof this.applyVisibility === "function") {
+          this.applyVisibility(node, data);
+        }
+      });
+      await safeExec("applyFilters", () => {
+        if (typeof this.applyFilters === "function") {
+          this.applyFilters(node, data);
+        }
+      });
+      await safeExec("applyMetadata", () => {
+        if (typeof this.applyMetadata === "function") {
+          this.applyMetadata(node, data, meta);
+        }
+      });
 
-      if (data.designTokens && this.designTokensManager && typeof this.applyDesignTokens === 'function') {
-        await this.applyDesignTokens(node, data.designTokens);
+      if (
+        data.designTokens &&
+        this.designTokensManager &&
+        typeof this.applyDesignTokens === "function"
+      ) {
+        await safeExec("applyDesignTokens", () =>
+          this.applyDesignTokens(node, data.designTokens)
+        );
       }
     } catch (e) {
+      // ENHANCED ERROR LOGGING: Capture full details including stack trace
+      const errorMessage = e instanceof Error ? e.message : String(e);
+      const errorStack = e instanceof Error ? e.stack : undefined;
       console.error(
-        `❌ [NODE_BUILDER] afterCreate failed for ${node.name}:`,
-        e
+        `❌ [NODE_BUILDER] afterCreate failed for ${node.name}: ${errorMessage}`,
+        {
+          error: e,
+          stack: errorStack,
+          nodeType: node.type,
+          dataType: data?.type,
+        }
       );
       // GRACEFUL FAILURE: Don't throw - log error and continue
-      console.warn(`⚠️ [GRACEFUL] Continuing import despite afterCreate failure for ${node.name}`);
+      console.warn(
+        `⚠️ [GRACEFUL] Continuing import despite afterCreate failure for ${node.name}`
+      );
     }
   }
 
@@ -3763,23 +3911,76 @@ export class NodeBuilder {
                 )
               );
             } else {
-              // Last resort: Log that we couldn't find any color
-              console.warn(
-                `  ⚠️ [FILL] No color found for ${data.name} - node will be transparent`,
-                {
-                  hasStyle: !!data.style,
-                  styleBg: data.style?.backgroundColor,
-                  directBg: data.backgroundColor,
-                  fillColor: data.fillColor,
-                  cssVariables: data.cssVariables
-                    ? Object.keys(data.cssVariables).length
-                    : 0,
-                  inheritanceSource:
-                    data.colorInheritance?.backgroundColorSource,
-                  hasInheritanceFlags: !!data.inheritanceFlags,
-                  originalBackground: data.colorInheritance?.originalBackground,
+              // PIXEL-PERFECT FIX: Add visible placeholder when fill is expected but missing
+              // This makes fill failures obvious for debugging rather than silently transparent
+              // Only add placeholder for elements that appear to need fills (non-tiny elements)
+              const hasMinimumSize =
+                (data.layout?.width || 0) > 5 && (data.layout?.height || 0) > 5;
+              const isLikelyContainer =
+                data.htmlTag === "div" ||
+                data.htmlTag === "section" ||
+                data.htmlTag === "article" ||
+                data.htmlTag === "header" ||
+                data.htmlTag === "nav" ||
+                data.htmlTag === "footer" ||
+                data.htmlTag === "main" ||
+                data.htmlTag === "aside";
+              const hasExplicitTransparent =
+                data.computedStyle?.backgroundColor === "rgba(0, 0, 0, 0)" ||
+                data.computedStyle?.backgroundColor === "transparent";
+
+              if (
+                hasMinimumSize &&
+                isLikelyContainer &&
+                !hasExplicitTransparent
+              ) {
+                // Only add placeholder if debug flag is enabled
+                if (DEBUG_SHOW_FILL_PLACEHOLDERS) {
+                  // Add visible magenta placeholder for debugging
+                  console.warn(
+                    `  🔴 [FILL PLACEHOLDER] Adding magenta placeholder for ${data.name} - fill extraction failed`,
+                    {
+                      hasStyle: !!data.style,
+                      styleBg: data.style?.backgroundColor,
+                      directBg: data.backgroundColor,
+                      fillColor: data.fillColor,
+                      cssVariables: data.cssVariables
+                        ? Object.keys(data.cssVariables).length
+                        : 0,
+                      inheritanceSource:
+                        data.colorInheritance?.backgroundColorSource,
+                      hasInheritanceFlags: !!data.inheritanceFlags,
+                      originalBackground:
+                        data.colorInheritance?.originalBackground,
+                    }
+                  );
+                  paints.push(
+                    figma.util.solidPaint(
+                      { r: 1, g: 0, b: 1 }, // Magenta - obvious for debugging
+                      {
+                        opacity: 0.3,
+                        visible: true,
+                      }
+                    )
+                  );
+                } else {
+                  // Production mode: log once but don't affect visuals
+                  console.log(
+                    `  ⚪ [FILL] No fill found for ${data.name} - element stays transparent`
+                  );
                 }
-              );
+              } else {
+                // For elements that don't need fills (small, explicitly transparent), just log
+                console.log(
+                  `  ⚪ [FILL] Skipping fill for ${data.name} (transparent/small/not container)`,
+                  {
+                    hasMinimumSize,
+                    isLikelyContainer,
+                    hasExplicitTransparent,
+                    htmlTag: data.htmlTag,
+                  }
+                );
+              }
             }
           }
 

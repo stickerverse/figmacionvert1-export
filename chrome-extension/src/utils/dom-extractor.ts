@@ -440,6 +440,20 @@ export class DOMExtractor {
     phase: string;
   }> = [];
 
+  // IMAGE PIPELINE FIX: Cache failed URLs to prevent re-fetching and stop spam
+  // URLs in this set will immediately return empty result
+  private failedImageUrls: Set<string> = new Set();
+
+  // Track successful image fetch count for debugging
+  private successfulImageFetches = 0;
+
+  // PIXEL-PERFECT FIX: Store scroll offset at extraction start for consistent coordinates
+  // All nodes will use this captured offset instead of reading scroll position per-node
+  private capturedScrollOffset: { top: number; left: number } = {
+    top: 0,
+    left: 0,
+  };
+
   /**
    * Safely gets the className string from an element, handling SVGAnimatedString
    */
@@ -506,6 +520,141 @@ export class DOMExtractor {
   }
 
   // ============================================================================
+  // PRE-CAPTURE CONTENT TRIGGERING
+  // ============================================================================
+
+  /**
+   * Prepare page for capture by triggering all lazy/dynamic content
+   * This runs BEFORE extraction to ensure all content is loaded
+   */
+  private async preparePageForCapture(): Promise<void> {
+    console.log("🔄 [PRE-CAPTURE] Starting content triggering...");
+    const startTime = Date.now();
+
+    try {
+      // Step 1: Auto-scroll to trigger lazy loading and IntersectionObserver content
+      await this.autoScrollPage();
+
+      // Step 2: Trigger viewport resize to fire resize handlers
+      this.triggerResizeEvent();
+
+      // Step 3: Wait for animations and dynamic content to settle
+      await this.waitForAnimationSettle();
+
+      console.log(
+        `✅ [PRE-CAPTURE] Content triggering complete in ${
+          Date.now() - startTime
+        }ms`
+      );
+    } catch (e) {
+      console.warn(
+        "⚠️ [PRE-CAPTURE] Error during content triggering (continuing anyway):",
+        e
+      );
+    }
+  }
+
+  /**
+   * Auto-scroll through entire page to trigger lazy content
+   */
+  private async autoScrollPage(): Promise<void> {
+    console.log("📜 [AUTO-SCROLL] Starting auto-scroll...");
+
+    const viewportHeight = window.innerHeight;
+    const scrollStep = Math.floor(viewportHeight * 0.7); // 70% of viewport per step
+    const maxScrollHeight = Math.max(
+      document.body.scrollHeight,
+      document.documentElement.scrollHeight
+    );
+    const maxIterations = Math.ceil(maxScrollHeight / scrollStep) + 2; // Safety limit
+
+    let currentScroll = 0;
+    let iteration = 0;
+
+    // Save original scroll position
+    const originalScrollX = window.pageXOffset;
+    const originalScrollY = window.pageYOffset;
+
+    while (currentScroll < maxScrollHeight && iteration < maxIterations) {
+      window.scrollTo({
+        top: currentScroll,
+        behavior: "instant", // Use instant for speed
+      });
+
+      // Wait for lazy content to load
+      await this.wait(200);
+
+      // Check if new content was added (infinite scroll detection)
+      const newMaxHeight = Math.max(
+        document.body.scrollHeight,
+        document.documentElement.scrollHeight
+      );
+
+      currentScroll += scrollStep;
+      iteration++;
+
+      // Log progress every 5 iterations
+      if (iteration % 5 === 0) {
+        console.log(
+          `📜 [AUTO-SCROLL] Progress: ${Math.min(
+            100,
+            Math.floor((currentScroll / maxScrollHeight) * 100)
+          )}%`
+        );
+      }
+    }
+
+    // Scroll back to original position (or top if we were at top)
+    window.scrollTo({
+      top: originalScrollY,
+      left: originalScrollX,
+      behavior: "instant",
+    });
+
+    console.log(
+      `📜 [AUTO-SCROLL] Complete: scrolled ${iteration} steps, max height: ${maxScrollHeight}px`
+    );
+  }
+
+  /**
+   * Trigger resize event to activate responsive content
+   */
+  private triggerResizeEvent(): void {
+    try {
+      window.dispatchEvent(new Event("resize"));
+      console.log("📐 [RESIZE] Triggered resize event");
+    } catch (e) {
+      // Ignore errors
+    }
+  }
+
+  /**
+   * Wait for animations and dynamic content to settle
+   */
+  private async waitForAnimationSettle(): Promise<void> {
+    // Wait for any CSS transitions/animations
+    await this.wait(300);
+
+    // Request animation frame to ensure paint is complete
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          resolve();
+        });
+      });
+    });
+
+    console.log("⏳ [SETTLE] Animation settle complete");
+  }
+
+  /**
+   * Simple promise-based wait
+   */
+  private wait(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  // ============================================================================
   // MAIN EXTRACTION METHOD
   // ============================================================================
 
@@ -519,10 +668,30 @@ export class DOMExtractor {
     this.activeImageFetches = 0;
     this.imageFetchQueue = [];
     this.imageDownloadFailures = [];
+    // Clear image dedup cache for fresh capture
+    this.failedImageUrls.clear();
+    this.successfulImageFetches = 0;
 
     console.log("🎯 [EXTRACTION START] Starting DOM extraction...");
     console.log("📍 Location:", window.location.href);
     console.log("🛠️ VERSION: PRODUCTION_V2 (Enhanced Robustness)");
+
+    // CONTENT TRIGGERING: Auto-scroll and trigger lazy content BEFORE extraction
+    await this.preparePageForCapture();
+
+    // PIXEL-PERFECT FIX: Capture scroll offset once at extraction start
+    // All nodes will use this consistent offset to prevent coordinate drift during extraction
+    this.capturedScrollOffset = {
+      top: window.pageYOffset || document.documentElement.scrollTop || 0,
+      left: window.pageXOffset || document.documentElement.scrollLeft || 0,
+    };
+    console.log(
+      `📐 [SCROLL CAPTURE] Captured initial scroll offset: (${this.capturedScrollOffset.left}, ${this.capturedScrollOffset.top})`
+    );
+    // VERIFICATION LOG: Exactly one per capture, confirms offset is applied to all coordinates
+    console.log(
+      `📍 [POSITION_OFFSET_APPLIED] {x: ${this.capturedScrollOffset.left}, y: ${this.capturedScrollOffset.top}}`
+    );
 
     // ENHANCED: Set up progress heartbeat to prevent watchdog timeout
     // Use 400ms interval (within 250-500ms range) for more responsive progress
@@ -1507,6 +1676,8 @@ export class DOMExtractor {
         colorScheme: colorSchemeDetection.isDarkMode ? "dark" : "light",
         colorSchemeDetection,
         imageDownloadFailures: this.imageDownloadFailures,
+        // PIXEL-PERFECT FIX: Store captured scroll offset for plugin validation
+        scrollOffset: this.capturedScrollOffset,
       },
       root: null as any,
       styles: {
@@ -1738,6 +1909,11 @@ export class DOMExtractor {
       });
       this.generateSchemaCompletionReport(schema);
 
+      // IMAGE PIPELINE SUMMARY: Verify deduplication and success counts
+      console.log(
+        `🖼️ [IMAGE_PIPELINE_SUMMARY] Successful: ${this.successfulImageFetches}, Failed: ${this.imageDownloadFailures.length}, Deduped URLs: ${this.failedImageUrls.size}`
+      );
+
       return schema;
     } catch (error) {
       this.errorTracker.recordError(
@@ -1930,25 +2106,19 @@ export class DOMExtractor {
       return null;
     }
 
-    // CRITICAL FIX: Ensure scroll is at top before calculating positions
-    const currentScrollTop =
-      window.pageYOffset || document.documentElement.scrollTop;
-    const currentScrollLeft =
-      window.pageXOffset || document.documentElement.scrollLeft;
-
-    // Use the current document scroll for positioning calculations.
-    const scrollTop = ExtractionValidation.safeParseFloat(currentScrollTop, 0);
-    const scrollLeft = ExtractionValidation.safeParseFloat(
-      currentScrollLeft,
+    // PIXEL-PERFECT FIX: Use captured scroll offset from extraction start
+    // This ensures all nodes use consistent coordinates even if page scrolls during extraction
+    const scrollTop = ExtractionValidation.safeParseFloat(
+      this.capturedScrollOffset.top,
       0
     );
-    // Log if scroll is non-zero (for debugging)
-    if (scrollTop > 10 || scrollLeft > 10) {
-      console.warn(
-        `⚠️ [POSITION] Page is scrolled (scrollTop: ${scrollTop}, scrollLeft: ${scrollLeft}). ` +
-          `Using stored offset for consistent positioning calculations.`
-      );
-    }
+    const scrollLeft = ExtractionValidation.safeParseFloat(
+      this.capturedScrollOffset.left,
+      0
+    );
+
+    // Log if using captured scroll offset (only once per extraction would be ideal, but this is fine)
+    // The scroll offset was captured at extraction start for consistency
 
     // ENHANCED: Zero-size check with exceptions for Site elements
     // Site video players and comments might be off-screen but still important
@@ -2296,7 +2466,7 @@ export class DOMExtractor {
         computed.zIndex && computed.zIndex !== "auto"
           ? parseInt(computed.zIndex, 10)
           : undefined,
-      fills: [],
+      fills: this.extractFillsFromBackground(computed),
       strokes: [],
       effects: [],
       attributes: this.extractAttributesSafe(element),
@@ -3566,6 +3736,57 @@ export class DOMExtractor {
       }
     }
     return computed;
+  }
+
+  /**
+   * CRITICAL FIX: Extract fills from computed backgroundColor
+   * Converts CSS color strings to Figma SOLID fill format
+   */
+  private extractFillsFromBackground(computed: CSSStyleDeclaration): any[] {
+    const fills: any[] = [];
+
+    try {
+      const bgColor = computed.backgroundColor;
+
+      // Skip transparent/empty backgrounds
+      if (
+        !bgColor ||
+        bgColor === "transparent" ||
+        bgColor === "rgba(0, 0, 0, 0)" ||
+        bgColor === ""
+      ) {
+        return fills;
+      }
+
+      // Parse rgba(r, g, b, a) or rgb(r, g, b)
+      const rgbaMatch = bgColor.match(
+        /rgba?\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*(?:,\s*([\d.]+))?\s*\)/
+      );
+
+      if (rgbaMatch) {
+        const r = parseFloat(rgbaMatch[1]) / 255;
+        const g = parseFloat(rgbaMatch[2]) / 255;
+        const b = parseFloat(rgbaMatch[3]) / 255;
+        const a = rgbaMatch[4] !== undefined ? parseFloat(rgbaMatch[4]) : 1;
+
+        // Skip fully transparent colors
+        if (a <= 0.001) {
+          return fills;
+        }
+
+        fills.push({
+          type: "SOLID",
+          visible: true,
+          opacity: a,
+          blendMode: "NORMAL",
+          color: { r, g, b },
+        });
+      }
+    } catch (e) {
+      // Silently fail - return empty fills
+    }
+
+    return fills;
   }
 
   private hasMeaningfulStyles(computed: CSSStyleDeclaration): boolean {
@@ -6931,10 +7152,9 @@ export class DOMExtractor {
           const offsetParent = (element as HTMLElement).offsetParent;
           if (offsetParent) {
             const rect = offsetParent.getBoundingClientRect();
-            const scrollLeft =
-              window.pageXOffset || document.documentElement.scrollLeft;
-            const scrollTop =
-              window.pageYOffset || document.documentElement.scrollTop;
+            // PIXEL-PERFECT FIX: Use captured scroll offset for consistency
+            const scrollLeft = this.capturedScrollOffset.left;
+            const scrollTop = this.capturedScrollOffset.top;
             originX = rect.left + scrollLeft;
             originY = rect.top + scrollTop;
           }
@@ -8915,6 +9135,11 @@ export class DOMExtractor {
     height: number;
     mimeType?: string;
   }> {
+    // DEDUPLICATION: Skip already-failed URLs immediately (no log spam)
+    if (this.failedImageUrls.has(url)) {
+      return { base64: "", width: 0, height: 0, mimeType: undefined };
+    }
+
     // 1. Concurrency Limiter
     // If we have too many active fetches, wait in queue
     if (this.activeImageFetches >= 8) {
@@ -8942,11 +9167,13 @@ export class DOMExtractor {
         // Setup timeout handler
         const timeoutId = setTimeout(() => {
           console.warn(
-            `⚠️ [FETCH_IMAGE] Timeout waiting for proxy response: ${url.substring(
+            `⚠️ [FETCH_IMAGE] Timeout (${timeoutMs}ms) for: ${url.substring(
               0,
               80
             )}...`
           );
+          // Mark as failed to prevent re-fetch
+          this.failedImageUrls.add(url);
           window.removeEventListener("message", messageHandler);
           // Return empty on timeout
           resolve({ base64: "", width: 0, height: 0, mimeType: undefined });
@@ -8965,10 +9192,8 @@ export class DOMExtractor {
 
             if (event.data.success && event.data.data?.base64) {
               const base64 = event.data.data.base64;
-              /* Verbose log removed for performance
-               console.log(
-                `✅ [FETCH_IMAGE] Successfully fetched via proxy: ...`
-              ); */
+              // Track successful fetches
+              this.successfulImageFetches++;
               resolve({
                 base64,
                 width: event.data.data.width || 0,
@@ -8977,6 +9202,8 @@ export class DOMExtractor {
               });
             } else {
               const error = event.data.error || "Unknown error";
+              // Mark as failed to prevent re-fetch
+              this.failedImageUrls.add(url);
               this.imageDownloadFailures.push({
                 url,
                 reason: String(error),
@@ -10464,11 +10691,9 @@ export class DOMExtractor {
         const nodeLayout = node.layout || node.absoluteLayout;
         if (nodeLayout) {
           const elementRect = element.getBoundingClientRect();
-          // Use scroll position for accurate matching
-          const scrollTop =
-            window.pageYOffset || document.documentElement.scrollTop || 0;
-          const scrollLeft =
-            window.pageXOffset || document.documentElement.scrollLeft || 0;
+          // PIXEL-PERFECT FIX: Use captured scroll offset for consistency
+          const scrollTop = this.capturedScrollOffset.top;
+          const scrollLeft = this.capturedScrollOffset.left;
           const expectedX = elementRect.left + scrollLeft;
           const expectedY = elementRect.top + scrollTop;
 
