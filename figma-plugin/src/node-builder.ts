@@ -11,6 +11,10 @@ import {
   ParsedTransform,
 } from "./transform-parser";
 import { ProfessionalLayoutSolver } from "./layout-solver";
+import {
+  parseCssFilter,
+  filterRequiresRasterization,
+} from "./utils/css-filter-parser";
 
 // DEBUG FLAG: Show magenta placeholder fills when fill extraction fails
 // Set to true ONLY for debugging fill issues. OFF by default for pixel-perfect output.
@@ -27,7 +31,7 @@ export class SchemaValidationError extends Error {
     public readonly fieldName?: string
   ) {
     super(message);
-    this.name = 'SchemaValidationError';
+    this.name = "SchemaValidationError";
   }
 }
 
@@ -204,8 +208,8 @@ export class NodeBuilder {
 
     // FAIL-FAST: Throw error if critical layout data is missing
     // This prevents silent fallbacks that mask upstream schema validation failures
-    if (!data.layout || typeof data.layout !== 'object') {
-      console.error('❌ [VALIDATION] Critical layout data missing:', {
+    if (!data.layout || typeof data.layout !== "object") {
+      console.error("❌ [VALIDATION] Critical layout data missing:", {
         nodeId,
         nodeName: data.name,
         nodeType: data.type,
@@ -216,7 +220,7 @@ export class NodeBuilder {
       throw new SchemaValidationError(
         `Missing required field 'layout'`,
         nodeId,
-        'layout'
+        "layout"
       );
     }
 
@@ -2279,7 +2283,7 @@ export class NodeBuilder {
         // Track detailed failure info (limit to 100 to prevent memory issues)
         if (this.styleOperationStats.failures.length < 100) {
           this.styleOperationStats.failures.push({
-            nodeId: data.id || 'unknown',
+            nodeId: data.id || "unknown",
             operation: opName,
             error: msg,
           });
@@ -2329,6 +2333,12 @@ export class NodeBuilder {
         if (typeof this.applyCommonStyles === "function") {
           await this.applyCommonStyles(node, validatedData);
         }
+      });
+
+      // CRITICAL FIX: Apply box sizing correction to handle transformed elements and strict dimensions
+      // This must run after basic styling but before Auto Layout to ensure correct base dimensions
+      await safeExec("applyBoxSizingCorrection", () => {
+        this.applyBoxSizingCorrection(node, validatedData);
       });
 
       // Only try to convert CSS Grid → Auto Layout if auto-layout mode is enabled
@@ -2385,6 +2395,11 @@ export class NodeBuilder {
         );
       }
     } catch (e) {
+      // FAIL-FAST: Re-throw SchemaValidationError so createNode can remove the invalid node
+      if (e instanceof SchemaValidationError) {
+        throw e;
+      }
+
       // ENHANCED ERROR LOGGING: Capture full details including stack trace
       const errorMessage = e instanceof Error ? e.message : String(e);
       const errorStack = e instanceof Error ? e.stack : undefined;
@@ -2397,7 +2412,7 @@ export class NodeBuilder {
           dataType: data?.type,
         }
       );
-      // GRACEFUL FAILURE: Don't throw - log error and continue
+      // GRACEFUL FAILURE: Don't throw for other errors - log error and continue
       console.warn(
         `⚠️ [GRACEFUL] Continuing import despite afterCreate failure for ${node.name}`
       );
@@ -2864,320 +2879,365 @@ export class NodeBuilder {
    * PROFESSIONAL: Enhanced positioning with layout intelligence and hybrid strategies
    */
   private applyPositioning(node: SceneNode, data: any) {
-    if (data.layout) {
-      // PROFESSIONAL: Analyze layout intelligence for optimal positioning strategy
-      const layoutIntelligence =
-        this.professionalLayoutSolver.analyzeLayoutIntelligence(data);
+    try {
+      if (data.layout) {
+        // PROFESSIONAL: Analyze layout intelligence for optimal positioning strategy
+        let layoutIntelligence;
+        try {
+          layoutIntelligence =
+            this.professionalLayoutSolver.analyzeLayoutIntelligence(data);
+        } catch (intellErr) {
+          console.error(
+            `❌ [applyPositioning] analyzeLayoutIntelligence failed for ${data.name}:`,
+            intellErr
+          );
+          // Create minimal fallback
+          layoutIntelligence = {
+            inferredLayout: { layoutMode: "NONE" },
+            confidenceScore: 0,
+            hybridStrategy: { mode: "ABSOLUTE" },
+            fallbackStrategy: { mode: "ABSOLUTE", reasoning: "Error fallback" },
+          };
+        }
 
-      // Apply professional hybrid positioning strategy
-      this.applyProfessionalPositioning(node, data, layoutIntelligence);
+        // Apply professional hybrid positioning strategy
+        try {
+          this.applyProfessionalPositioning(node, data, layoutIntelligence);
+        } catch (profErr) {
+          console.error(
+            `❌ [applyPositioning] applyProfessionalPositioning failed for ${data.name}:`,
+            profErr
+          );
+        }
 
-      // ENHANCED: Use comprehensive coordinate validation and normalization
-      const coordResult = this.validateAndNormalizeCoordinates(data.layout);
+        // ENHANCED: Use comprehensive coordinate validation and normalization
+        const coordResult = this.validateAndNormalizeCoordinates(data.layout);
 
-      if (!coordResult.isValid) {
-        // Log validation errors
-        coordResult.errors.forEach((error) => {
+        if (!coordResult.isValid) {
+          // Log validation errors
+          coordResult.errors.forEach((error) => {
+            diagnostics.logIssue(
+              data.id || "unknown",
+              data.name || "unnamed",
+              "COORDINATE_VALIDATION",
+              error,
+              data.layout,
+              {
+                x: coordResult.x,
+                y: coordResult.y,
+                width: coordResult.width,
+                height: coordResult.height,
+              }
+            );
+          });
+          console.warn(
+            `⚠️ [COORDINATE VALIDATION] ${data.name}: ${coordResult.errors.join(
+              ", "
+            )}`
+          );
+        }
+
+        let { x, y, width, height } = coordResult;
+
+        // Store original fractional values for debugging
+        if (data.layout.x !== x || data.layout.y !== y) {
+          this.safeSetPluginData(
+            node,
+            "originalPosition",
+            JSON.stringify({
+              x: data.layout.x,
+              y: data.layout.y,
+              roundedX: x,
+              roundedY: y,
+            })
+          );
+        }
+
+        // CRITICAL FIX: Use explicit type checks instead of || to preserve 0 values
+        // Bug: || treats 0 as falsy, causing elements at (0,0) to be mispositioned
+        // CORRECTION: DO NOT OVERWRITE RELATIVE COORDINATES
+        // data.layout already contains correct parent-relative coordinates from dom-extractor
+        // absoluteLayout contains GLOBAL document coordinates which causes double-offsetting
+        // when applied to children of already-positioned parents.
+        /*
+        if (data.absoluteLayout) {
+          const { left, top, width: aw, height: ah } = data.absoluteLayout;
+          if (typeof left === "number") x = left;
+          if (typeof top === "number") y = top;
+          if (typeof aw === "number") width = aw;
+          if (typeof ah === "number") height = ah;
+
+          this.safeSetPluginData(node, "usedAbsoluteLayout", "true");
+        }
+        */
+
+        const untransformedWidth =
+          (typeof data.layout.untransformedWidth === "number" &&
+          Number.isFinite(data.layout.untransformedWidth) &&
+          data.layout.untransformedWidth > 0
+            ? data.layout.untransformedWidth
+            : undefined) ?? width;
+        const untransformedHeight =
+          (typeof data.layout.untransformedHeight === "number" &&
+          Number.isFinite(data.layout.untransformedHeight) &&
+          data.layout.untransformedHeight > 0
+            ? data.layout.untransformedHeight
+            : undefined) ?? height;
+
+        // If we have a CSS matrix transform, apply it via relativeTransform so skew/rotation are accurate.
+        // We must size the node to its untransformed box before applying the matrix.
+        if ("resize" in node) {
+          (node as LayoutMixin).resize(
+            Math.max(untransformedWidth, 1),
+            Math.max(untransformedHeight, 1)
+          );
+        }
+
+        // PHASE 3: Apply pixel-perfect transform matrix if available (from absoluteTransform field)
+        // IMPORTANT: Do NOT return out of the build pipeline. Only skip other transform methods.
+        let appliedPixelPerfectMatrix = false;
+
+        // TODO: Implement applyPixelPerfectTransform method
+        // if (data.absoluteTransform) {
+        //   this.applyPixelPerfectTransform(
+        //     node,
+        //     data,
+        //     untransformedWidth,
+        //     untransformedHeight
+        //   );
+        //   appliedPixelPerfectMatrix = true;
+        // }
+
+        // Only attempt other transform paths if we did NOT already apply the absoluteTransform matrix.
+        if (!appliedPixelPerfectMatrix) {
+          const appliedMatrix = this.tryApplyCssMatrixTransform(
+            node,
+            data,
+            { left: x, top: y },
+            untransformedWidth,
+            untransformedHeight
+          );
+          if (appliedMatrix) {
+            // Matrix already encodes translation; avoid double positioning/resizing.
+            return;
+          }
+        }
+
+        // Border sizes from the extractor use getBoundingClientRect() (border box).
+        // With CSS borders painted inside the border box, we do not apply any extra
+        // stroke-based size compensation here. (Compensation risks double-counting.)
+
+        // PROFESSIONAL: Apply positioning with transform precision
+        this.applyProfessionalTransform(node, data, x, y);
+
+        // CRITICAL FIX: Always apply positioning if we have valid coordinates
+        // The enhanced-figma-importer will handle the proper sequence of append -> position
+        // This code runs AFTER the node is appended, so we can safely set coordinates
+        if (
+          typeof x === "number" &&
+          typeof y === "number" &&
+          isFinite(x) &&
+          isFinite(y)
+        ) {
+          node.x = x;
+          node.y = y;
+
+          // Log positioning for debugging
+          console.log(
+            `🔧 [NODE-BUILDER] Positioned "${
+              data.name || "unnamed"
+            }" at (${x}, ${y})`
+          );
+        } else {
+          console.warn(
+            `⚠️ [NODE-BUILDER] Invalid coordinates for "${data.name}": x=${x}, y=${y}`
+          );
           diagnostics.logIssue(
             data.id || "unknown",
             data.name || "unnamed",
-            "COORDINATE_VALIDATION",
-            error,
-            data.layout,
-            {
-              x: coordResult.x,
-              y: coordResult.y,
-              width: coordResult.width,
-              height: coordResult.height,
-            }
+            data.type || "unknown",
+            `Invalid coordinates: x=${x}, y=${y}`
           );
-        });
-        console.warn(
-          `⚠️ [COORDINATE VALIDATION] ${data.name}: ${coordResult.errors.join(
-            ", "
-          )}`
-        );
-      }
-
-      let { x, y, width, height } = coordResult;
-
-      // Store original fractional values for debugging
-      if (data.layout.x !== x || data.layout.y !== y) {
-        this.safeSetPluginData(
-          node,
-          "originalPosition",
-          JSON.stringify({
-            x: data.layout.x,
-            y: data.layout.y,
-            roundedX: x,
-            roundedY: y,
-          })
-        );
-      }
-
-      if (data.absoluteLayout) {
-        x = data.absoluteLayout.left || x;
-        y = data.absoluteLayout.top || y;
-        width = data.absoluteLayout.width || width;
-        height = data.absoluteLayout.height || height;
-
-        this.safeSetPluginData(node, "usedAbsoluteLayout", "true");
-      }
-
-      const untransformedWidth =
-        (typeof data.layout.untransformedWidth === "number" &&
-        Number.isFinite(data.layout.untransformedWidth) &&
-        data.layout.untransformedWidth > 0
-          ? data.layout.untransformedWidth
-          : undefined) ?? width;
-      const untransformedHeight =
-        (typeof data.layout.untransformedHeight === "number" &&
-        Number.isFinite(data.layout.untransformedHeight) &&
-        data.layout.untransformedHeight > 0
-          ? data.layout.untransformedHeight
-          : undefined) ?? height;
-
-      // If we have a CSS matrix transform, apply it via relativeTransform so skew/rotation are accurate.
-      // We must size the node to its untransformed box before applying the matrix.
-      if ("resize" in node) {
-        (node as LayoutMixin).resize(
-          Math.max(untransformedWidth, 1),
-          Math.max(untransformedHeight, 1)
-        );
-      }
-
-      // PHASE 3: Apply pixel-perfect transform matrix if available (from absoluteTransform field)
-      // IMPORTANT: Do NOT return out of the build pipeline. Only skip other transform methods.
-      let appliedPixelPerfectMatrix = false;
-
-      // TODO: Implement applyPixelPerfectTransform method
-      // if (data.absoluteTransform) {
-      //   this.applyPixelPerfectTransform(
-      //     node,
-      //     data,
-      //     untransformedWidth,
-      //     untransformedHeight
-      //   );
-      //   appliedPixelPerfectMatrix = true;
-      // }
-
-      // Only attempt other transform paths if we did NOT already apply the absoluteTransform matrix.
-      if (!appliedPixelPerfectMatrix) {
-        const appliedMatrix = this.tryApplyCssMatrixTransform(
-          node,
-          data,
-          { left: x, top: y },
-          untransformedWidth,
-          untransformedHeight
-        );
-        if (appliedMatrix) {
-          // Matrix already encodes translation; avoid double positioning/resizing.
-          return;
         }
-      }
 
-      // Border sizes from the extractor use getBoundingClientRect() (border box).
-      // With CSS borders painted inside the border box, we do not apply any extra
-      // stroke-based size compensation here. (Compensation risks double-counting.)
+        // CRITICAL FIX: Apply CSS transforms
+        // Note: Scale will be applied during resize, but we apply it here first
+        // to get the correct dimensions, then resize will use those dimensions
+        this.applyCssTransforms(node, data, width, height);
 
-      // PROFESSIONAL: Apply positioning with transform precision
-      this.applyProfessionalTransform(node, data, x, y);
+        // After transforms are applied, resize to final dimensions
+        // If scale was applied, the node may already be resized, so check current size
+        if (typeof width === "number" && typeof height === "number") {
+          if ("resize" in node) {
+            const currentWidth = (node as LayoutMixin).width;
+            const currentHeight = (node as LayoutMixin).height;
 
-      // CRITICAL FIX: Always apply positioning if we have valid coordinates
-      // The enhanced-figma-importer will handle the proper sequence of append -> position
-      // This code runs AFTER the node is appended, so we can safely set coordinates
-      if (
-        typeof x === "number" &&
-        typeof y === "number" &&
-        isFinite(x) &&
-        isFinite(y)
-      ) {
-        node.x = x;
-        node.y = y;
+            // Only resize if dimensions haven't been modified by transform scale
+            const scaleX = parseFloat(node.getPluginData("cssScaleX") || "1");
+            const scaleY = parseFloat(node.getPluginData("cssScaleY") || "1");
 
-        // Log positioning for debugging
-        console.log(
-          `🔧 [NODE-BUILDER] Positioned "${
-            data.name || "unnamed"
-          }" at (${x}, ${y})`
-        );
-      } else {
-        console.warn(
-          `⚠️ [NODE-BUILDER] Invalid coordinates for "${data.name}": x=${x}, y=${y}`
-        );
-        diagnostics.logIssue(
-          data.id || "unknown",
-          data.name || "unnamed",
-          data.type || "unknown",
-          `Invalid coordinates: x=${x}, y=${y}`
-        );
-      }
-
-      // CRITICAL FIX: Apply CSS transforms
-      // Note: Scale will be applied during resize, but we apply it here first
-      // to get the correct dimensions, then resize will use those dimensions
-      this.applyCssTransforms(node, data, width, height);
-
-      // After transforms are applied, resize to final dimensions
-      // If scale was applied, the node may already be resized, so check current size
-      if (typeof width === "number" && typeof height === "number") {
-        if ("resize" in node) {
-          const currentWidth = (node as LayoutMixin).width;
-          const currentHeight = (node as LayoutMixin).height;
-
-          // Only resize if dimensions haven't been modified by transform scale
-          const scaleX = parseFloat(node.getPluginData("cssScaleX") || "1");
-          const scaleY = parseFloat(node.getPluginData("cssScaleY") || "1");
-
-          if (Math.abs(scaleX - 1) < 0.001 && Math.abs(scaleY - 1) < 0.001) {
-            // No scale applied, use original dimensions
-            (node as LayoutMixin).resize(
-              Math.max(width, 1),
-              Math.max(height, 1)
-            );
-          } else {
-            // Scale was applied, dimensions should already be correct
-            // But ensure minimum size
-            if (currentWidth < 1 || currentHeight < 1) {
+            if (Math.abs(scaleX - 1) < 0.001 && Math.abs(scaleY - 1) < 0.001) {
+              // No scale applied, use original dimensions
               (node as LayoutMixin).resize(
-                Math.max(currentWidth, 1),
-                Math.max(currentHeight, 1)
+                Math.max(width, 1),
+                Math.max(height, 1)
               );
+            } else {
+              // Scale was applied, dimensions should already be correct
+              // But ensure minimum size
+              if (currentWidth < 1 || currentHeight < 1) {
+                (node as LayoutMixin).resize(
+                  Math.max(currentWidth, 1),
+                  Math.max(currentHeight, 1)
+                );
+              }
             }
           }
         }
       }
-    }
 
-    // PHASE 4: Apply CSS filters and blend modes after geometry is finalized
-    this.applyCssFiltersAndBlend(node, data);
+      // PHASE 4: Apply CSS filters and blend modes after geometry is finalized
+      this.applyCssFiltersAndBlend(node, data);
 
-    // PHASE 5: Apply rasterization fallback for unmappable visual features
-    // This converts dataUrl screenshots to ImagePaint for perfect clone fidelity
-    this.applyRasterization(node, data);
+      // PHASE 5: Apply rasterization fallback for unmappable visual features
+      // This converts dataUrl screenshots to ImagePaint for perfect clone fidelity
+      this.applyRasterization(node, data);
 
-    if (data.position) {
-      this.safeSetPluginData(node, "cssPosition", data.position);
-    }
+      if (data.position) {
+        this.safeSetPluginData(node, "cssPosition", data.position);
+      }
 
-    // PIXEL-PERFECT LAYOUT DETECTION: Use intelligent layout mode selection
-    if ("layoutMode" in node) {
-      const shouldUseAutoLayout = this.shouldUseAutoLayoutForNode(data);
+      // PIXEL-PERFECT LAYOUT DETECTION: Use intelligent layout mode selection
+      if ("layoutMode" in node) {
+        const shouldUseAutoLayout = this.shouldUseAutoLayoutForNode(data);
+
+        if (
+          shouldUseAutoLayout &&
+          data.autoLayout &&
+          this.options?.applyAutoLayout
+        ) {
+          this.applyAutoLayout(node as FrameNode, data.autoLayout);
+          console.log(
+            `✅ [LAYOUT] Applied Auto Layout to ${data.name} (${data.autoLayout.mode})`
+          );
+        } else if (shouldUseAutoLayout && !this.options?.applyAutoLayout) {
+          // Use absolute positioning but preserve layout metadata for debugging
+          (node as FrameNode).layoutMode = "NONE";
+          this.safeSetPluginData(node, "layoutMode", "ABSOLUTE");
+          this.safeSetPluginData(
+            node,
+            "potentialAutoLayout",
+            JSON.stringify(data.autoLayout || {})
+          );
+          console.log(
+            `⚠️ [LAYOUT] ${data.name} could use Auto Layout but option disabled`
+          );
+        } else {
+          // Use absolute positioning for precise pixel placement
+          (node as FrameNode).layoutMode = "NONE";
+          this.safeSetPluginData(node, "layoutMode", "ABSOLUTE");
+          console.log(
+            `📍 [LAYOUT] Using absolute positioning for ${
+              data.name
+            } (${this.getLayoutReason(data)})`
+          );
+        }
+      }
+
+      if (data.layoutContext) {
+        this.safeSetPluginData(
+          node,
+          "cssLayoutContext",
+          JSON.stringify(data.layoutContext)
+        );
+
+        if (
+          data.layoutContext.transform &&
+          data.layoutContext.transform !== "none"
+        ) {
+          this.safeSetPluginData(
+            node,
+            "cssTransform",
+            data.layoutContext.transform
+          );
+        }
+
+        if (data.layoutContext.position) {
+          this.safeSetPluginData(
+            node,
+            "cssPosition",
+            data.layoutContext.position
+          );
+        }
+
+        if (data.autoLayout && (data.autoLayout as any).flexAnalysis) {
+          this.safeSetPluginData(
+            node,
+            "flexAnalysis",
+            JSON.stringify((data.autoLayout as any).flexAnalysis)
+          );
+        }
+      }
 
       if (
-        shouldUseAutoLayout &&
-        data.autoLayout &&
-        this.options?.applyAutoLayout
+        "layoutGrow" in node &&
+        typeof data.autoLayout?.layoutGrow === "number"
       ) {
-        this.applyAutoLayout(node as FrameNode, data.autoLayout);
-        console.log(
-          `✅ [LAYOUT] Applied Auto Layout to ${data.name} (${data.autoLayout.mode})`
-        );
-      } else if (shouldUseAutoLayout && !this.options?.applyAutoLayout) {
-        // Use absolute positioning but preserve layout metadata for debugging
-        (node as FrameNode).layoutMode = "NONE";
-        this.safeSetPluginData(node, "layoutMode", "ABSOLUTE");
+        try {
+          (node as any).layoutGrow = data.autoLayout.layoutGrow;
+        } catch (e) {
+          console.warn(`Could not set layoutGrow on ${node.name}`, e);
+        }
         this.safeSetPluginData(
           node,
-          "potentialAutoLayout",
-          JSON.stringify(data.autoLayout || {})
-        );
-        console.log(
-          `⚠️ [LAYOUT] ${data.name} could use Auto Layout but option disabled`
-        );
-      } else {
-        // Use absolute positioning for precise pixel placement
-        (node as FrameNode).layoutMode = "NONE";
-        this.safeSetPluginData(node, "layoutMode", "ABSOLUTE");
-        console.log(
-          `📍 [LAYOUT] Using absolute positioning for ${
-            data.name
-          } (${this.getLayoutReason(data)})`
+          "cssLayoutGrow",
+          data.autoLayout.layoutGrow.toString()
         );
       }
-    }
+      if ("layoutAlign" in node && data.autoLayout?.layoutAlign) {
+        try {
+          (node as any).layoutAlign = data.autoLayout.layoutAlign;
+        } catch (e) {
+          console.warn(`Could not set layoutAlign on ${node.name}`, e);
+        }
+        this.safeSetPluginData(
+          node,
+          "cssLayoutAlign",
+          data.autoLayout.layoutAlign
+        );
+      }
 
-    if (data.layoutContext) {
-      this.safeSetPluginData(
-        node,
-        "cssLayoutContext",
-        JSON.stringify(data.layoutContext)
+      // Transform is now handled by applyCssTransforms() above
+      // This legacy code is kept for backward compatibility but should not be needed
+      // if (data.transform?.matrix) {
+      //   this.applyTransformMatrix(
+      //     node,
+      //     data.transform,
+      //     data.transformOrigin,
+      //     data.layout
+      //   );
+      //   this.safeSetPluginData(
+      //     node,
+      //     "cssTransform",
+      //     JSON.stringify(data.transform)
+      //   );
+      // }
+
+      if (data.layout) {
+        this.applyResponsiveConstraints(node, data.layout);
+      }
+    } catch (outerErr) {
+      // ENHANCED: Log full error context to identify "not a function" source
+      const errMsg =
+        outerErr instanceof Error ? outerErr.message : String(outerErr);
+      console.error(
+        `❌ [applyPositioning] OUTER CATCH for ${
+          data?.name || "unknown"
+        }: ${errMsg}`,
+        outerErr
       );
-
-      if (
-        data.layoutContext.transform &&
-        data.layoutContext.transform !== "none"
-      ) {
-        this.safeSetPluginData(
-          node,
-          "cssTransform",
-          data.layoutContext.transform
-        );
-      }
-
-      if (data.layoutContext.position) {
-        this.safeSetPluginData(
-          node,
-          "cssPosition",
-          data.layoutContext.position
-        );
-      }
-
-      if (data.autoLayout && (data.autoLayout as any).flexAnalysis) {
-        this.safeSetPluginData(
-          node,
-          "flexAnalysis",
-          JSON.stringify((data.autoLayout as any).flexAnalysis)
-        );
-      }
-    }
-
-    if (
-      "layoutGrow" in node &&
-      typeof data.autoLayout?.layoutGrow === "number"
-    ) {
-      try {
-        (node as any).layoutGrow = data.autoLayout.layoutGrow;
-      } catch (e) {
-        console.warn(`Could not set layoutGrow on ${node.name}`, e);
-      }
-      this.safeSetPluginData(
-        node,
-        "cssLayoutGrow",
-        data.autoLayout.layoutGrow.toString()
-      );
-    }
-    if ("layoutAlign" in node && data.autoLayout?.layoutAlign) {
-      try {
-        (node as any).layoutAlign = data.autoLayout.layoutAlign;
-      } catch (e) {
-        console.warn(`Could not set layoutAlign on ${node.name}`, e);
-      }
-      this.safeSetPluginData(
-        node,
-        "cssLayoutAlign",
-        data.autoLayout.layoutAlign
-      );
-    }
-
-    // Transform is now handled by applyCssTransforms() above
-    // This legacy code is kept for backward compatibility but should not be needed
-    // if (data.transform?.matrix) {
-    //   this.applyTransformMatrix(
-    //     node,
-    //     data.transform,
-    //     data.transformOrigin,
-    //     data.layout
-    //   );
-    //   this.safeSetPluginData(
-    //     node,
-    //     "cssTransform",
-    //     JSON.stringify(data.transform)
-    //   );
-    // }
-
-    if (data.layout) {
-      this.applyResponsiveConstraints(node, data.layout);
+      // Don't rethrow - let safeExec handle the error logging
+      throw outerErr;
     }
   }
 
@@ -4340,6 +4400,91 @@ export class NodeBuilder {
     }
     if (data.mixBlendMode && "blendMode" in node) {
       (node as any).blendMode = data.mixBlendMode;
+    }
+  }
+
+  /**
+   * CRITICAL FIX: Correct node dimensions based on precise box-sizing data
+   * This handles the "double transformation" issue where getBoundingClientRect()
+   * returns rotated bounds (enlarged) which are then rotated AGAIN by Figma.
+   * By forcing the visualDimensions (offsetWidth/Height), we ensure the node
+   * starts at its correct pre-transform size.
+   */
+  private applyBoxSizingCorrection(node: SceneNode, data: any): void {
+    const boxSizing = data._boxSizingData;
+    if (!boxSizing || !boxSizing.visualDimensions) return;
+
+    // Only apply to resizable nodes (Frame, Rectangle, etc.)
+    // Text nodes have their own sizing logic
+    if (node.type === "TEXT" || !("resize" in node) || node.type === "GROUP")
+      return;
+
+    const { width: visualW, height: visualH } = boxSizing.visualDimensions;
+    if (visualW <= 0 || visualH <= 0) return;
+
+    // SCENARIO 1: Transformed elements (Rotation/Skew)
+    // If the node has a transform, getBoundingClientRect (which feeds data.layout)
+    // returns the bounding box of the ROTATED element, which is larger than the element itself.
+    // Figma then rotates this ALREADY ENLARGED box, causing "double transformation" distortion.
+    // FIX: Force the node to use its original (pre-transform) dimensions.
+    const hasTransform =
+      (data.layoutContext?.transform &&
+        data.layoutContext.transform !== "none") ||
+      ("relativeTransform" in node &&
+        JSON.stringify((node as any).relativeTransform) !==
+          JSON.stringify([
+            [1, 0, 0],
+            [0, 1, 0],
+          ]));
+
+    if (hasTransform) {
+      // Check if current dimensions are significantly different from visual dimensions
+      // If so, it likely means we have the "bounding box vs element size" mismatch
+      const widthDiff = Math.abs(node.width - visualW);
+      const heightDiff = Math.abs(node.height - visualH);
+
+      // If difference is significant (>1px), force the correction
+      if (widthDiff > 1 || heightDiff > 1) {
+        console.log(
+          `📏 [BOX-MODEL] Correcting transformed node dimensions for ${node.name}:`,
+          {
+            current: `${node.width.toFixed(1)}x${node.height.toFixed(1)}`,
+            visual: `${visualW}x${visualH}`,
+            transform: data.layoutContext?.transform,
+          }
+        );
+        node.resize(visualW, visualH);
+
+        // Add plugin data to flag this correction
+        this.safeSetPluginData(
+          node,
+          "boxSizingCorrection",
+          "transformed source"
+        );
+      }
+    }
+    // SCENARIO 2: Standard elements with box-sizing discrepancies
+    // Even without transforms, slightly different rounding in getBoundingClientRect
+    // vs offsetWidth can cause 1px gaps or blurs.
+    else {
+      const widthDiff = Math.abs(node.width - visualW);
+      const heightDiff = Math.abs(node.height - visualH);
+
+      // Apply closer fit if there's a small but noticeable discrepancy (1-5px)
+      // Large discrepancies might indicate other layout issues, so we're conservative here
+      if (
+        (widthDiff > 0.5 && widthDiff < 5) ||
+        (heightDiff > 0.5 && heightDiff < 5)
+      ) {
+        console.log(
+          `📏 [BOX-MODEL] Fine-tuning node dimensions for ${node.name}:`,
+          {
+            current: `${node.width.toFixed(1)}x${node.height.toFixed(1)}`,
+            target: `${visualW}x${visualH}`,
+          }
+        );
+        node.resize(visualW, visualH);
+      }
     }
   }
 
@@ -5679,10 +5824,7 @@ export class NodeBuilder {
    * PHASE 4: Apply CSS filters and blend modes with strict "map or rasterize" policy
    */
   private applyCssFiltersAndBlend(node: SceneNode, data: any): void {
-    const {
-      parseCssFilter,
-      filterRequiresRasterization,
-    } = require("./utils/css-filter-parser");
+    // Note: parseCssFilter and filterRequiresRasterization are now static imports at top of file
 
     // Blend mode
     if (data.mixBlendMode) {
@@ -7969,6 +8111,18 @@ export class NodeBuilder {
    */
   private applyProfessionalLayoutValidation(data: any): any {
     const correctedData = { ...data };
+
+    // CRITICAL FIX: Explicitly map CSS positioning to Figma layoutPositioning
+    // This ensures absolute/fixed elements are not forced into Auto Layout flow
+    const cssPosition =
+      correctedData.computedPosition?.position ||
+      correctedData.layoutContext?.position ||
+      correctedData.position ||
+      "static";
+
+    if (cssPosition === "absolute" || cssPosition === "fixed") {
+      correctedData.layoutPositioning = "ABSOLUTE";
+    }
 
     // PROFESSIONAL: Validate and correct layout properties
     if (correctedData.layout) {

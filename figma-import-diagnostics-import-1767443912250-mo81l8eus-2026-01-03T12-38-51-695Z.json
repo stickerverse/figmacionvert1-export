@@ -1,0 +1,29 @@
+{
+  "importId": "import-1767443912250-mo81l8eus",
+  "timestamp": "2026-01-03T12:38:51.695Z",
+  "schemaVersion": "v2",
+  "sourceUrl": "https://replit.com/?utm_source=google&utm_medium=google&utm_campaign=23385652004&utm_id=23385652004&utm_term=programming%20ai&utm_content={adid}&gad_source=1&gad_campaignid=23385652004&gbraid=0AAAAA-k_HqLFoYsOIDCVmc7G7IPhO9gs6&gclid=Cj0KCQiAsNPKBhCqARIsACm01fQrHvP7GuIvNHksz0A_P_LzqIj-9VNuJka0UXqaUtHIW4gatxlla1EaAhlzEALw_wcB",
+  "summary": {
+    "totalNodes": 0,
+    "successfulNodes": 0,
+    "failedNodes": [],
+    "whiteBlankFrames": [],
+    "rasterizedNodes": 0,
+    "autoLayoutNodes": 0,
+    "transformedNodes": 0,
+    "earlyReturns": [],
+    "criticalFailures": 0
+  },
+  "nodeDetails": [],
+  "performanceMetrics": {
+    "totalImportDurationMs": 19445,
+    "averageNodeBuildTimeMs": 0,
+    "rasterizationTimeMs": 0,
+    "layoutSolverTimeMs": 0
+  },
+  "systemInfo": {
+    "figmaVersion": "unknown",
+    "pluginVersion": "1.0.0",
+    "platform": "figma-plugin"
+  }
+}

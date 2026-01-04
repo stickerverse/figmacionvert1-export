@@ -418,6 +418,7 @@ export class DOMExtractor {
     skippedHidden: 0,
     skippedZeroSize: 0,
     skippedText: 0,
+    skippedNonElement: 0,
     maxDepthReached: 0,
   };
   private errorTracker = new ErrorTracker();
@@ -1976,15 +1977,23 @@ export class DOMExtractor {
     }
 
     // CRITICAL FIX: Validate element before processing
-    if (!element || !(element instanceof Element)) {
+    // Use nodeType check for cross-frame reliability (instanceof fails across iframe boundaries)
+    if (!element || element.nodeType !== Node.ELEMENT_NODE) {
+      this.diagnostics.skippedNonElement =
+        (this.diagnostics.skippedNonElement || 0) + 1;
       this.errorTracker.recordError(
         "extractNodeSafe",
-        "Invalid element: element is null or not an Element",
+        `Non-Element node received: nodeType=${
+          element?.nodeType ?? "null"
+        }, constructor=${element?.constructor?.name ?? "unknown"}`,
         undefined,
         "warning"
       );
       return null;
     }
+
+    // Safe to cast now - nodeType check guarantees this is an Element
+    const el = element as Element;
 
     try {
       return await this.extractNode(
@@ -2054,7 +2063,21 @@ export class DOMExtractor {
       );
     }
 
-    const tagUpper = element.tagName.toUpperCase();
+    // PHANTOM CONTAINER CHECK: Skip known utility containers that obscure content
+    if (this.shouldIgnorePhantomContainer(element)) {
+      this.diagnostics.skippedHidden++;
+      return null;
+    }
+
+    // The nodeType === ELEMENT_NODE check in extractNodeSafe guarantees tagName exists
+    // This is now a defensive assertion, not the primary guard
+    const tagUpper = element.tagName?.toUpperCase();
+    if (!tagUpper) {
+      // Should never happen after nodeType check, but defensive coding
+      this.diagnostics.skippedNonElement =
+        (this.diagnostics.skippedNonElement || 0) + 1;
+      return null;
+    }
     if (this.shouldSkipTag(tagUpper)) {
       this.diagnostics.skippedTag++;
       return null;
@@ -2076,9 +2099,22 @@ export class DOMExtractor {
 
     // ENHANCED: Improved visibility detection for positioned elements
     // Check basic visibility rules but handle edge cases for fixed/sticky elements
-    if (computed.display === "none" || computed.visibility === "hidden") {
-      this.diagnostics.skippedHidden++;
-      return null;
+    // CRITICAL FIX: "visibility: hidden" parents can have "visibility: visible" children.
+    // Use deep check instead of shallow skip to prevent missing content.
+    const isHidden =
+      computed.display === "none" || computed.visibility === "hidden";
+    if (isHidden) {
+      // If display is none, it's truly gone.
+      if (computed.display === "none") {
+        this.diagnostics.skippedHidden++;
+        return null;
+      }
+      // If visibility is hidden, stick around ONLY if we have visible descendants
+      if (!this.hasVisiblePaintingDescendants(element, 3)) {
+        this.diagnostics.skippedHidden++;
+        return null;
+      }
+      // Otherwise continue! We are a hidden wrapper for visible content.
     }
 
     // CRITICAL FIX: Don't skip elements with zero opacity if they're positioned elements
@@ -2445,6 +2481,8 @@ export class DOMExtractor {
         gridRowStart: computed.gridRowStart,
         gridRowEnd: computed.gridRowEnd,
         gridArea: computed.gridArea,
+        // CRITICAL FIX: Include position for LayoutSolver to detect absolute/fixed elements
+        position: computed.position,
       },
       absoluteLayout: absoluteLayout,
       layoutContext: {
@@ -2552,10 +2590,16 @@ export class DOMExtractor {
     }
 
     // PHASE 5: Capture screenshot for rasterization if needed
+    // CRITICAL FIX: Must await this so screenshot completes before node is returned
     if (node.rasterize && !node.rasterize.dataUrl) {
-      // Attempt to capture element screenshot (async, best-effort)
-      // This is deferred to avoid blocking the main capture flow
-      this.captureElementForRasterization(element, node);
+      try {
+        await this.captureElementForRasterization(element, node);
+      } catch (e) {
+        console.warn(
+          `[PHASE 5] Rasterization capture failed for ${element.tagName}:`,
+          e
+        );
+      }
     }
 
     // BOX-SIZING VALIDATION: Validate dimension calculations
@@ -3998,6 +4042,240 @@ export class DOMExtractor {
     return "interactive";
   }
 
+  /**
+   * Identifies utility/phantom containers that should be ignored to prevent blank frames.
+   * CRITICAL FIX: Adds proper "doesNotPaint" detection for full-viewport overlays.
+   *
+   * A node should be SKIPPED if ALL of the following are true:
+   * 1. It has full-viewport (or near-viewport) bounds
+   * 2. It does not paint any pixels
+   * 3. It has no visible descendants that paint pixels
+   */
+  private shouldIgnorePhantomContainer(element: Element): boolean {
+    const tagName = element.tagName.toLowerCase();
+
+    // CRITICAL: NEVER skip document root elements - this would zero the entire tree
+    if (tagName === "html" || tagName === "body") {
+      return false;
+    }
+
+    const id = (element.id || "").toLowerCase();
+    const className = this.getClassNameSafe(element).toLowerCase();
+
+    // 1. FAST PATH: Framework-specific hidden utilities (Next.js, Radix, etc.)
+    if (
+      id === "__next-route-announcer__" ||
+      id === "webpack-dev-server-client-overlay" ||
+      id === "__next-build-watcher" ||
+      id === "__react-devtools-root__" ||
+      className.includes("route-announcer") ||
+      className.includes("visually-hidden") ||
+      className.includes("sr-only") ||
+      className.includes("a11y-hidden")
+    ) {
+      return true;
+    }
+
+    // CRITICAL FIX: Suppress extension notification window
+    // The user identified "Extraction acknowledged" purple window as noise
+    if (element.textContent?.includes("Extraction acknowledged")) {
+      // Double check it's small/overlay-like to avoid hiding body if it contains this text
+      const textLen = element.textContent.length;
+      if (textLen < 200) {
+        // Only skip if it's a short message/toast
+        return true;
+      }
+    }
+
+    // Get computed style for robust visibility checks
+    const computed = ExtractionValidation.safeGetComputedStyle(element);
+    if (!computed) return false;
+
+    // 2. UNIVERSAL NON-PAINTING CONDITIONS (no descendants can be visible either)
+    if (this.doesNotPaint(computed)) {
+      return true;
+    }
+
+    // 3. Get bounds for full-viewport detection
+    const rect = element.getBoundingClientRect();
+    const isFullViewportOverlay = this.isFullViewportOverlay(rect, computed);
+
+    // 4. CRITICAL RULE: Full-viewport + non-painting appearance + no visible paint
+    // These are overlay containers that block everything below
+    if (isFullViewportOverlay) {
+      const hasVisiblePaint = this.hasVisiblePaint(element, computed);
+      // CRITICAL FIX: Increase depth check from 3 to 15 to handle deep framework wrappers (React/Next.js)
+      // Shallow checks cause full-viewport app wrappers to be mistaken for empty overlays
+      const hasVisibleDescendants = this.hasVisiblePaintingDescendants(
+        element,
+        15
+      );
+
+      if (!hasVisiblePaint && !hasVisibleDescendants) {
+        // Full-viewport container that paints nothing and has no visible children
+        return true;
+      }
+    }
+
+    // 5. Empty containers (no children, no text) that don't paint
+    const isLeaf = [
+      "img",
+      "video",
+      "input",
+      "textarea",
+      "select",
+      "hr",
+      "svg",
+      "iframe",
+      "canvas",
+    ].includes(tagName);
+
+    if (
+      !isLeaf &&
+      element.childElementCount === 0 &&
+      !element.textContent?.trim()
+    ) {
+      const hasVisiblePaint = this.hasVisiblePaint(element, computed);
+      if (!hasVisiblePaint) {
+        return true;
+      }
+    }
+
+    // 6. Skip <noscript>
+    if (tagName === "noscript") return true;
+
+    return false;
+  }
+
+  /**
+   * Checks if an element has any of the universal non-painting conditions.
+   * If ANY of these are true, the element AND all descendants are invisible.
+   */
+  private doesNotPaint(computed: CSSStyleDeclaration): boolean {
+    // opacity: 0 - element and all descendants are transparent
+    if (computed.opacity === "0") return true;
+
+    // visibility: hidden - self doesn't paint
+    if (computed.visibility === "hidden") return true;
+
+    // clip: rect(0,0,0,0) - SR only pattern
+    const clip = computed.clip || "";
+    if (
+      clip.includes("rect(0px, 0px, 0px, 0px)") ||
+      clip.includes("rect(0, 0, 0, 0)")
+    ) {
+      return true;
+    }
+
+    // clip-path: inset(50%) or inset(100%) - clips to zero area
+    const clipPath = computed.clipPath || "";
+    if (clipPath.includes("inset(50%)") || clipPath.includes("inset(100%)")) {
+      return true;
+    }
+
+    // transform: scale(0) - collapsed to nothing
+    const transform = computed.transform || "";
+    if (transform.includes("scale(0)") || transform.includes("scale(0,")) {
+      return true;
+    }
+
+    // filter: opacity(0) - alternative transparency
+    const filter = computed.filter || "";
+    if (filter.includes("opacity(0)")) return true;
+
+    return false;
+  }
+
+  /**
+   * Checks if element bounds match or exceed the viewport (potential overlay).
+   */
+  private isFullViewportOverlay(
+    rect: DOMRect,
+    computed: CSSStyleDeclaration
+  ): boolean {
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+
+    // Check if bounds are at least 90% of viewport in both dimensions
+    const coversViewport = rect.width / vw >= 0.9 && rect.height / vh >= 0.9;
+
+    // Also check for fixed/absolute positioning with inset: 0 patterns
+    const isPositioned =
+      computed.position === "fixed" || computed.position === "absolute";
+    const hasInsetZero =
+      (computed.top === "0px" || computed.top === "0") &&
+      (computed.left === "0px" || computed.left === "0");
+
+    return (
+      coversViewport ||
+      (isPositioned && hasInsetZero && rect.width > 0 && rect.height > 0)
+    );
+  }
+
+  /**
+   * Checks if element itself paints any visible pixels (fills, borders, shadows, images).
+   */
+  private hasVisiblePaint(
+    element: Element,
+    computed: CSSStyleDeclaration
+  ): boolean {
+    // Background color (not transparent)
+    const bg = computed.backgroundColor || "";
+    if (bg !== "rgba(0, 0, 0, 0)" && bg !== "transparent" && bg !== "")
+      return true;
+
+    // Background image
+    const bgImage = computed.backgroundImage || "";
+    if (bgImage !== "none" && bgImage !== "") return true;
+
+    // Border
+    if (computed.borderWidth !== "0px" && computed.borderStyle !== "none")
+      return true;
+
+    // Box shadow
+    if (computed.boxShadow !== "none" && computed.boxShadow !== "") return true;
+
+    // Visual leaf elements
+    const tagName = element.tagName.toLowerCase();
+    if (["img", "video", "canvas", "svg", "iframe"].includes(tagName))
+      return true;
+
+    // Direct text content
+    for (const child of Array.from(element.childNodes)) {
+      if (child.nodeType === Node.TEXT_NODE && child.textContent?.trim())
+        return true;
+    }
+
+    return false;
+  }
+
+  /**
+   * Checks if any descendant (up to maxDepth) paints visible pixels.
+   */
+  private hasVisiblePaintingDescendants(
+    element: Element,
+    maxDepth: number
+  ): boolean {
+    if (maxDepth <= 0) return false;
+
+    for (const child of Array.from(element.children)) {
+      const childComputed = ExtractionValidation.safeGetComputedStyle(child);
+      if (!childComputed) continue;
+
+      // Skip if child doesn't paint due to universal conditions
+      if (this.doesNotPaint(childComputed)) continue;
+      if (childComputed.display === "none") continue;
+
+      // Check if child paints something
+      if (this.hasVisiblePaint(child, childComputed)) return true;
+
+      // Recurse into child
+      if (this.hasVisiblePaintingDescendants(child, maxDepth - 1)) return true;
+    }
+
+    return false;
+  }
+
   private shouldSkipTag(tagUpper: string): boolean {
     // These tags are non-visual or frequently contain large non-rendered payloads (e.g. tracking in <noscript>).
     // Capturing them as text/layout nodes causes massive fidelity issues and import noise.
@@ -4354,7 +4632,7 @@ export class DOMExtractor {
             const timeSinceLastYield =
               Date.now() - this.performanceTracker.lastYieldTime;
             if (timeSinceLastYield >= this.performanceConfig.yieldIntervalMs) {
-              await new Promise((resolve) => setTimeout(resolve, 0));
+              await this.yieldControl();
               this.performanceTracker.lastYieldTime = Date.now();
             }
           }
@@ -5029,6 +5307,28 @@ export class DOMExtractor {
       node.computedStyle.overflow = computed.overflow || "";
       node.computedStyle.overflowX = computed.overflowX || "";
       node.computedStyle.overflowY = computed.overflowY || "";
+
+      // CRITICAL FIX: Add structured overflow object for Figma clipping
+      // node-builder.applyOverflow expects this format
+      const overflowX = computed.overflowX || computed.overflow || "visible";
+      const overflowY = computed.overflowY || computed.overflow || "visible";
+      node.overflow = {
+        x: overflowX,
+        y: overflowY,
+        horizontal: overflowX,
+        vertical: overflowY,
+      };
+
+      // PIXEL PERFECT: Explicit clipsContent flag for Figma frame clipping
+      const needsClip =
+        overflowX === "hidden" ||
+        overflowX === "clip" ||
+        overflowY === "hidden" ||
+        overflowY === "clip";
+      if (needsClip) {
+        node.clipsContent = true;
+      }
+
       node.computedStyle.visibility = computed.visibility || "";
       node.computedStyle.zIndex = computed.zIndex || "";
       node.computedStyle.transform = computed.transform || "";
@@ -5074,6 +5374,30 @@ export class DOMExtractor {
             : "none",
           value: clipPath,
         };
+      }
+
+      // CRITICAL ADDITION: Extract CSS Masking properties
+      // Modern web designs use masks for complex transparency effects
+      // Cast to any for webkit-prefixed properties not in standard CSSStyleDeclaration
+      const computedAny = computed as any;
+      const maskImage = computedAny.maskImage || computedAny.webkitMaskImage;
+      if (maskImage && maskImage !== "none") {
+        node.mask = {
+          type: "image",
+          value: maskImage,
+          mode:
+            computedAny.maskMode ||
+            computedAny.webkitMaskMode ||
+            "match-source",
+          size: computedAny.maskSize || computedAny.webkitMaskSize || "auto",
+          position:
+            computedAny.maskPosition ||
+            computedAny.webkitMaskPosition ||
+            "center",
+        };
+        console.log(
+          `🎭 [MASK] Captured mask on ${element.tagName}: ${maskImage}`
+        );
       }
 
       // FIX 3: Extract CSS filters for Phase 4 rasterization (applies to ALL elements)
@@ -11273,6 +11597,25 @@ export class DOMExtractor {
       uniqueFonts: stats.uniqueFonts.size,
       autoLayoutMetrics: this.autoLayoutMetrics,
     };
+  }
+
+  /**
+   * High-performance yielding for background processing.
+   * Uses MessageChannel to bypass the 1s clamping of setTimeout in background tabs.
+   */
+  private async yieldControl(): Promise<void> {
+    if (typeof MessageChannel !== "undefined") {
+      return new Promise((resolve) => {
+        const channel = new MessageChannel();
+        channel.port1.onmessage = () => {
+          channel.port1.onmessage = null; // Clean up
+          resolve();
+        };
+        channel.port2.postMessage(null);
+      });
+    } else {
+      return new Promise((resolve) => setTimeout(resolve, 0));
+    }
   }
 
   /**

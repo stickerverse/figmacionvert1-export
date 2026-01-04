@@ -19,10 +19,12 @@ import pako from "pako";
 import { debugLogger } from "./debug-logger";
 
 // Import shared schema types (CRITICAL: Single source of truth)
-import type { WebToFigmaSchema, AnalyzedNode } from "../../shared/schema";
+import type { WebToFigmaSchema, ElementNode } from "../../shared/schema";
 
 // Log the imported schema type at module load to verify import
-console.log("[SCHEMA IMPORT CHECK] WebToFigmaSchema type imported from shared/schema.ts");
+console.log(
+  "[SCHEMA IMPORT CHECK] WebToFigmaSchema type imported from shared/schema.ts"
+);
 
 // BUILD ID - Verify correct plugin version is loaded
 const PLUGIN_BUILD_ID = "20251230_164022";
@@ -67,27 +69,27 @@ figma.showUI(uiHtml, { width: 400, height: 600 });
 function formatUnknownError(error: unknown): string {
   if (error instanceof Error) {
     const msg = error.message || String(error);
-    
+
     // Improve common network error messages
-    if (msg.toLowerCase().includes('failed to fetch')) {
-      return 'Server connection failed - ensure handoff server is running on localhost:4411';
+    if (msg.toLowerCase().includes("failed to fetch")) {
+      return "Network request failed";
     }
-    if (msg.includes('ECONNREFUSED') || msg.includes('connection refused')) {
-      return 'Connection refused - handoff server not running';
+    if (msg.includes("ECONNREFUSED") || msg.includes("connection refused")) {
+      return "Connection refused - handoff server not running";
     }
-    if (msg.includes('ENOTFOUND') || msg.includes('name resolution failed')) {
-      return 'Host not found - check server configuration';
+    if (msg.includes("ENOTFOUND") || msg.includes("name resolution failed")) {
+      return "Host not found - check server configuration";
     }
-    if (msg.includes('timeout')) {
-      return 'Connection timeout - server may be overloaded';
+    if (msg.includes("timeout")) {
+      return "Connection timeout - server may be overloaded";
     }
-    
+
     return msg;
   }
   if (typeof error === "string") {
     // Handle string error messages
-    if (error.toLowerCase().includes('failed to fetch')) {
-      return 'Server connection failed - ensure handoff server is running on localhost:4411';
+    if (error.toLowerCase().includes("failed to fetch")) {
+      return "Network request failed";
     }
     return error;
   }
@@ -198,7 +200,7 @@ const HANDOFF_API_KEY =
 const HANDOFF_BASES = [
   (globalThis as any).__HANDOFF_SERVER_URL ?? "http://127.0.0.1:4411",
   "http://localhost:4411",
-  // Legacy ports (kept for backward compatibility) 
+  // Legacy ports (kept for backward compatibility)
   "http://127.0.0.1:5511",
   "http://localhost:5511",
 ];
@@ -264,7 +266,6 @@ figma.ui.onmessage = async (msg) => {
     handleImageTranscodeResult(msg);
     return;
   }
-
 
   if (
     msg.type === "import" ||
@@ -425,7 +426,11 @@ async function handleImportRequest(
         directTree: !!cap.tree,
         directSchema: !!cap.schema,
         rootChildCount:
-          cap.data?.root?.children?.length || cap.root?.children?.length || cap.data?.tree?.children?.length || cap.tree?.children?.length || 0,
+          cap.data?.root?.children?.length ||
+          cap.root?.children?.length ||
+          cap.data?.tree?.children?.length ||
+          cap.tree?.children?.length ||
+          0,
       });
     });
 
@@ -433,18 +438,21 @@ async function handleImportRequest(
     for (const cap of schema.captures) {
       if (!cap) continue;
       // Try common shapes
-      const candidate = (cap.data?.root || cap.data?.tree)
-        ? cap.data
-        : (cap.data?.schema?.root || cap.data?.schema?.tree)
-        ? cap.data.schema
-        : cap.data?.rawSchemaJson
-        ? JSON.parse(cap.data.rawSchemaJson)
-        : cap.data || cap.schema;
+      const candidate =
+        cap.data?.root || cap.data?.tree
+          ? cap.data
+          : cap.data?.schema?.root || cap.data?.schema?.tree
+          ? cap.data.schema
+          : cap.data?.rawSchemaJson
+          ? JSON.parse(cap.data.rawSchemaJson)
+          : cap.data || cap.schema;
       if (candidate?.root || candidate?.tree) {
         picked = candidate;
         console.log(
           `✅ Selected viewport: ${cap.viewport || cap.name || "unnamed"}`,
-          `Root children: ${(candidate.root || candidate.tree)?.children?.length || 0}`
+          `Root children: ${
+            (candidate.root || candidate.tree)?.children?.length || 0
+          }`
         );
         break;
       }
@@ -504,7 +512,9 @@ async function handleImportRequest(
         if (parsed?.root) {
           schema = parsed;
         } else if (parsed?.tree) {
-          console.log("🔄 [MIGRATION] Converting nested legacy 'tree' to canonical 'root'");
+          console.log(
+            "🔄 [MIGRATION] Converting nested legacy 'tree' to canonical 'root'"
+          );
           parsed.root = parsed.tree;
           delete parsed.tree;
           schema = parsed;
@@ -515,7 +525,9 @@ async function handleImportRequest(
     } else if (schema.schema?.root) {
       schema = schema.schema;
     } else if (schema.schema?.tree) {
-      console.log("🔄 [MIGRATION] Converting nested legacy 'tree' to canonical 'root'");
+      console.log(
+        "🔄 [MIGRATION] Converting nested legacy 'tree' to canonical 'root'"
+      );
       schema.schema.root = schema.schema.tree;
       delete schema.schema.tree;
       schema = schema.schema;
@@ -653,14 +665,15 @@ async function handleImportRequest(
       useHierarchyInference: false, // CRITICAL FIX: Disable hierarchy inference - it collapses 398 nodes to 1
     };
 
-
     // ENHANCED PRE-IMPORT VALIDATION - Added to debug blank white frames issue
-    console.log("🔍 [PRE-IMPORT] Comprehensive schema validation before EnhancedFigmaImporter creation...");
+    console.log(
+      "🔍 [PRE-IMPORT] Comprehensive schema validation before EnhancedFigmaImporter creation..."
+    );
     console.log("🔍 [PRE-IMPORT] Schema overview:", {
       schemaExists: !!schema,
       schemaType: typeof schema,
       schemaSize: JSON.stringify(schema).length,
-      rootKeys: schema && typeof schema === 'object' ? Object.keys(schema) : []
+      rootKeys: schema && typeof schema === "object" ? Object.keys(schema) : [],
     });
 
     if (schema && schema.root) {
@@ -671,7 +684,10 @@ async function handleImportRequest(
         rootNodeType: schema.root.type,
         hasChildren: Array.isArray(schema.root.children),
         childrenCount: schema.root.children ? schema.root.children.length : 0,
-        rootKeys: schema.root && typeof schema.root === 'object' ? Object.keys(schema.root) : []
+        rootKeys:
+          schema.root && typeof schema.root === "object"
+            ? Object.keys(schema.root)
+            : [],
       });
 
       if (schema.root.children && schema.root.children.length > 0) {
@@ -681,30 +697,42 @@ async function handleImportRequest(
           childType: firstChild?.type,
           childName: firstChild?.name,
           hasLayout: !!firstChild?.layout,
-          hasStyles: !!firstChild?.styles
+          hasStyles: !!firstChild?.styles,
         });
       } else {
-        console.warn("⚠️ [PRE-IMPORT] Root has no children - this will likely result in blank frames");
+        console.warn(
+          "⚠️ [PRE-IMPORT] Root has no children - this will likely result in blank frames"
+        );
       }
     } else {
-      console.error("❌ [PRE-IMPORT] CRITICAL: Schema has no tree - this WILL cause blank frames");
+      console.error(
+        "❌ [PRE-IMPORT] CRITICAL: Schema has no tree - this WILL cause blank frames"
+      );
     }
 
     if (schema && schema.metadata) {
       console.log("✅ [PRE-IMPORT] Metadata validation:", {
         hasMetadata: !!schema.metadata,
-        metadataKeys: schema.metadata && typeof schema.metadata === 'object' ? Object.keys(schema.metadata) : [],
+        metadataKeys:
+          schema.metadata && typeof schema.metadata === "object"
+            ? Object.keys(schema.metadata)
+            : [],
         url: schema.metadata?.url,
         viewportWidth: schema.metadata?.viewportWidth,
-        viewportHeight: schema.metadata?.viewportHeight
+        viewportHeight: schema.metadata?.viewportHeight,
       });
     }
 
     if (schema && schema.assets) {
       console.log("✅ [PRE-IMPORT] Assets validation:", {
         hasAssets: !!schema.assets,
-        assetKeys: schema.assets && typeof schema.assets === 'object' ? Object.keys(schema.assets) : [],
-        imageCount: schema.assets?.images ? Object.keys(schema.assets.images).length : 0
+        assetKeys:
+          schema.assets && typeof schema.assets === "object"
+            ? Object.keys(schema.assets)
+            : [],
+        imageCount: schema.assets?.images
+          ? Object.keys(schema.assets.images).length
+          : 0,
       });
     }
 
@@ -717,39 +745,46 @@ async function handleImportRequest(
       schemaKeys: Object.keys(schema),
     };
 
-    console.log("[DEBUG] About to create EnhancedFigmaImporter with schema:", schemaDebugInfo);
-    debugLogger.log('DEBUG', 'Schema structure received', schemaDebugInfo);
+    console.log(
+      "[DEBUG] About to create EnhancedFigmaImporter with schema:",
+      schemaDebugInfo
+    );
+    debugLogger.log("DEBUG", "Schema structure received", schemaDebugInfo);
 
     // CRITICAL DEBUG: Log first few children to verify structure
     if (schema.root?.children?.length > 0) {
-      const childrenSample = schema.root.children.slice(0, 3).map((child: any) => ({
-        id: child.id,
-        type: child.type,
-        tagName: child.tagName,
-        hasChildren: !!child.children,
-        childCount: child.children?.length || 0,
-      }));
+      const childrenSample = schema.root.children
+        .slice(0, 3)
+        .map((child: any) => ({
+          id: child.id,
+          type: child.type,
+          tagName: child.tagName,
+          hasChildren: !!child.children,
+          childCount: child.children?.length || 0,
+        }));
 
       console.log("[DEBUG] First 3 children in root:", childrenSample);
-      debugLogger.log('DEBUG', 'Root children sample', childrenSample);
+      debugLogger.log("DEBUG", "Root children sample", childrenSample);
     } else {
       const errorInfo = {
         root: schema.root,
-        rootKeys: schema.root ? Object.keys(schema.root) : 'root is null/undefined',
+        rootKeys: schema.root
+          ? Object.keys(schema.root)
+          : "root is null/undefined",
       };
 
       console.error("❌ [CRITICAL] schema.root has NO children!");
       console.error("Root structure:", errorInfo);
-      debugLogger.log('ERROR', 'schema.root has NO children!', errorInfo);
+      debugLogger.log("ERROR", "schema.root has NO children!", errorInfo);
     }
 
     const importer = new EnhancedFigmaImporter(schema, enhancedOptions);
     console.log("✅ Starting enhanced import process...");
-    debugLogger.log('INFO', 'Starting enhanced import process');
+    debugLogger.log("INFO", "Starting enhanced import process");
 
     const verificationReport = await importer.runImport();
     console.log("✅ Enhanced import process completed successfully");
-    debugLogger.log('INFO', 'Enhanced import process completed successfully');
+    debugLogger.log("INFO", "Enhanced import process completed successfully");
 
     // Log verification results
     const verificationInfo = {
@@ -761,7 +796,7 @@ async function handleImportRequest(
     };
 
     console.log("📐 Import verification:", verificationInfo);
-    debugLogger.log('INFO', 'Import verification results', verificationInfo);
+    debugLogger.log("INFO", "Import verification results", verificationInfo);
 
     // Finish logging and send to UI for file download
     debugLogger.finish();
@@ -1290,12 +1325,12 @@ async function pollHandoffJobs(): Promise<void> {
     console.error("[POLL] Error during poll:", error);
     const message = formatUnknownError(error);
     const baseUrl = currentHandoffBase();
-    
+
     // Provide context about which server failed
-    const contextualMessage = message.includes('localhost:4411') 
-      ? message 
+    const contextualMessage = message.includes("localhost:4411")
+      ? message
       : `${message} (trying ${baseUrl})`;
-      
+
     postHandoffStatus("error", contextualMessage);
     updateServerConnection("disconnected");
     rotateHandoffBase();
@@ -1311,35 +1346,36 @@ function decompressPayload(payload: any): any {
     payloadType: typeof payload,
     isCompressed: !!(payload && payload.compressed),
     hasData: !!(payload && payload.data),
-    dataType: payload && payload.data ? typeof payload.data : 'none',
+    dataType: payload && payload.data ? typeof payload.data : "none",
     hasSchema: !!(payload && payload.schema),
-    payloadKeys: payload && typeof payload === 'object' ? Object.keys(payload) : []
+    payloadKeys:
+      payload && typeof payload === "object" ? Object.keys(payload) : [],
   });
 
   // Handle compressed payload
   if (payload && payload.compressed && typeof payload.data === "string") {
     console.log("📦 [DECOMPRESS] Processing compressed payload...", {
       dataLength: payload.data.length,
-      compressionType: payload.compressionType || 'pako'
+      compressionType: payload.compressionType || "pako",
     });
-    
+
     try {
       console.log("📦 [DECOMPRESS] Step 1: Base64 decode...");
       const compressedData = safeBase64ToUint8(payload.data);
       console.log("✅ [DECOMPRESS] Base64 decoded successfully", {
         originalSize: payload.data.length,
-        binarySize: compressedData.length
+        binarySize: compressedData.length,
       });
 
       console.log("📦 [DECOMPRESS] Step 2: Pako inflate...");
       if (typeof pako.inflate !== "function") {
         throw new Error("Pako inflate function not available");
       }
-      
+
       const jsonString = pako.inflate(compressedData, { to: "string" });
       console.log("✅ [DECOMPRESS] Pako inflate successful", {
         inflatedSize: jsonString.length,
-        preview: jsonString.substring(0, 200) + '...'
+        preview: jsonString.substring(0, 200) + "...",
       });
 
       console.log("📦 [DECOMPRESS] Step 3: JSON parse...");
@@ -1348,9 +1384,16 @@ function decompressPayload(payload: any): any {
         hasRoot: !!(parsed && parsed.root),
         hasTree: !!(parsed && parsed.tree),
         hasMetadata: !!(parsed && parsed.metadata),
-        parsedKeys: parsed && typeof parsed === 'object' ? Object.keys(parsed) : [],
-        rootChildren: parsed && parsed.root && parsed.root.children ? parsed.root.children.length : 0,
-        treeChildren: parsed && parsed.tree && parsed.tree.children ? parsed.tree.children.length : 0
+        parsedKeys:
+          parsed && typeof parsed === "object" ? Object.keys(parsed) : [],
+        rootChildren:
+          parsed && parsed.root && parsed.root.children
+            ? parsed.root.children.length
+            : 0,
+        treeChildren:
+          parsed && parsed.tree && parsed.tree.children
+            ? parsed.tree.children.length
+            : 0,
       });
 
       // Return the most appropriate data structure
@@ -1359,15 +1402,22 @@ function decompressPayload(payload: any): any {
         resultType: typeof result,
         hasRoot: !!(result && result.root),
         hasTree: !!(result && result.tree),
-        finalKeys: result && typeof result === 'object' ? Object.keys(result) : []
+        finalKeys:
+          result && typeof result === "object" ? Object.keys(result) : [],
       });
 
       // Validate result has expected schema structure
-      if (!result || typeof result !== 'object') {
-        throw new Error(`Decompressed payload is not an object: ${typeof result}`);
+      if (!result || typeof result !== "object") {
+        throw new Error(
+          `Decompressed payload is not an object: ${typeof result}`
+        );
       }
       if (!result.root && !result.tree) {
-        throw new Error(`Decompressed payload missing both 'root' and 'tree' fields. Keys: ${Object.keys(result).join(', ')}`);
+        throw new Error(
+          `Decompressed payload missing both 'root' and 'tree' fields. Keys: ${Object.keys(
+            result
+          ).join(", ")}`
+        );
       }
 
       return result;
@@ -1375,13 +1425,17 @@ function decompressPayload(payload: any): any {
       console.error("❌ [DECOMPRESS] Decompression failed:", {
         error: e instanceof Error ? e.message : String(e),
         stack: e instanceof Error ? e.stack?.substring(0, 500) : undefined,
-        payloadPreview: JSON.stringify(payload).substring(0, 200)
+        payloadPreview: JSON.stringify(payload).substring(0, 200),
       });
 
       // CRITICAL: Don't silently return corrupted data
       // If decompression failed, the payload is likely unusable
       // Re-throw the error so import fails loudly rather than silently
-      throw new Error(`Schema decompression failed: ${e instanceof Error ? e.message : String(e)}`);
+      throw new Error(
+        `Schema decompression failed: ${
+          e instanceof Error ? e.message : String(e)
+        }`
+      );
     }
   }
 
@@ -1389,22 +1443,28 @@ function decompressPayload(payload: any): any {
   if (payload && payload.schema) {
     console.log("🔍 [DECOMPRESS] Found schema wrapper, unwrapping...", {
       schemaType: typeof payload.schema,
-      schemaKeys: payload.schema && typeof payload.schema === 'object' ? Object.keys(payload.schema) : [],
-      hasRoot: !!(payload.schema && payload.schema.root)
+      schemaKeys:
+        payload.schema && typeof payload.schema === "object"
+          ? Object.keys(payload.schema)
+          : [],
+      hasRoot: !!(payload.schema && payload.schema.root),
     });
     return payload.schema;
   }
 
   // Handle direct payload
-  console.log("🔍 [DECOMPRESS] Using payload directly (no compression or wrapping detected)", {
-    hasRoot: !!(payload && payload.root),
-    hasTree: !!(payload && payload.tree),
-    directKeys: payload && typeof payload === 'object' ? Object.keys(payload) : []
-  });
-  
+  console.log(
+    "🔍 [DECOMPRESS] Using payload directly (no compression or wrapping detected)",
+    {
+      hasRoot: !!(payload && payload.root),
+      hasTree: !!(payload && payload.tree),
+      directKeys:
+        payload && typeof payload === "object" ? Object.keys(payload) : [],
+    }
+  );
+
   return payload;
 }
-
 
 function safeBase64ToUint8(base64: string): Uint8Array {
   try {
@@ -1477,16 +1537,19 @@ async function pingHandoffHealth(): Promise<void> {
   } catch (error) {
     const message = formatUnknownError(error);
     const baseUrl = currentHandoffBase();
-    
-    // Provide context about which server failed  
-    const contextualMessage = message.includes('localhost:4411') 
-      ? message 
+
+    // Provide context about which server failed
+    const contextualMessage = message.includes("localhost:4411")
+      ? message
       : `${message} (checking ${baseUrl})`;
-      
+
     updateServerConnection("disconnected");
     postHandoffStatus("error", contextualMessage);
     rotateHandoffBase();
-    console.warn("[handoff] Health check failed, rotating base", contextualMessage);
+    console.warn(
+      "[handoff] Health check failed, rotating base",
+      contextualMessage
+    );
     figma.ui.postMessage({
       type: "handoff-health",
       base: currentHandoffBase(),
@@ -1632,8 +1695,12 @@ async function handleEnhancedImportV2(
       hasSchema: !!data?.schema,
       capturesLength: data?.captures?.length,
       dataKeys: data ? Object.keys(data).slice(0, 20) : [],
-      firstCaptureKeys: data?.captures?.[0] ? Object.keys(data.captures[0]).slice(0, 20) : [],
-      firstCaptureDataKeys: data?.captures?.[0]?.data ? Object.keys(data.captures[0].data).slice(0, 20) : [],
+      firstCaptureKeys: data?.captures?.[0]
+        ? Object.keys(data.captures[0]).slice(0, 20)
+        : [],
+      firstCaptureDataKeys: data?.captures?.[0]?.data
+        ? Object.keys(data.captures[0].data).slice(0, 20)
+        : [],
     });
 
     // Unwrap rawSchemaJson if present (chunked transfer format from Chrome extension)
@@ -1668,17 +1735,20 @@ async function handleEnhancedImportV2(
       for (const cap of schema.captures) {
         if (!cap) continue;
         // Check for both modern 'root' and legacy 'tree' fields
-        const candidate = (cap.data?.root || cap.data?.tree)
-          ? cap.data
-          : (cap.data?.schema?.root || cap.data?.schema?.tree)
-          ? cap.data.schema
-          : cap.data?.rawSchemaJson
-          ? JSON.parse(cap.data.rawSchemaJson)
-          : cap.data || cap.schema;
+        const candidate =
+          cap.data?.root || cap.data?.tree
+            ? cap.data
+            : cap.data?.schema?.root || cap.data?.schema?.tree
+            ? cap.data.schema
+            : cap.data?.rawSchemaJson
+            ? JSON.parse(cap.data.rawSchemaJson)
+            : cap.data || cap.schema;
         if (candidate?.root || candidate?.tree) {
           picked = candidate;
           console.log(
-            `✅ Using viewport: ${cap.viewport || cap.name || "unnamed"} (V2), has ${candidate.root ? 'root' : 'tree'}`
+            `✅ Using viewport: ${
+              cap.viewport || cap.name || "unnamed"
+            } (V2), has ${candidate.root ? "root" : "tree"}`
           );
           break;
         }
@@ -1716,7 +1786,9 @@ async function handleEnhancedImportV2(
 
     // Apply migration if legacy tree exists
     if (schema.tree && !schema.root) {
-      console.log("🔄 [V2-MIGRATION] Converting legacy 'tree' to canonical 'root'");
+      console.log(
+        "🔄 [V2-MIGRATION] Converting legacy 'tree' to canonical 'root'"
+      );
       schema.root = schema.tree;
       delete schema.tree;
     }
@@ -1729,7 +1801,9 @@ async function handleEnhancedImportV2(
           if (parsed?.root) {
             schema = parsed;
           } else if (parsed?.tree) {
-            console.log("🔄 [NESTED-IMPORT] Converting rawSchemaJson legacy 'tree' to canonical 'root'");
+            console.log(
+              "🔄 [NESTED-IMPORT] Converting rawSchemaJson legacy 'tree' to canonical 'root'"
+            );
             parsed.root = parsed.tree;
             delete parsed.tree;
             schema = parsed;
@@ -1740,7 +1814,9 @@ async function handleEnhancedImportV2(
       } else if (schema.schema?.root) {
         schema = schema.schema;
       } else if (schema.schema?.tree) {
-        console.log("🔄 [NESTED-IMPORT] Converting nested legacy 'tree' to canonical 'root'");
+        console.log(
+          "🔄 [NESTED-IMPORT] Converting nested legacy 'tree' to canonical 'root'"
+        );
         schema.schema.root = schema.schema.tree;
         delete schema.schema.tree;
         schema = schema.schema;
@@ -1769,7 +1845,9 @@ async function handleEnhancedImportV2(
         schema = nested;
         // Migrate if tree found
         if (nested.tree && !nested.root) {
-          console.log("🔄 [NESTED-V2] Converting nested 'tree' to canonical 'root'");
+          console.log(
+            "🔄 [NESTED-V2] Converting nested 'tree' to canonical 'root'"
+          );
           nested.root = nested.tree;
           delete nested.tree;
         }

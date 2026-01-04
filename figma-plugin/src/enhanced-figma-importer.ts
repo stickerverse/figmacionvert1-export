@@ -32,7 +32,7 @@ import {
 import { ProfessionalLayoutSolver, prepareLayoutSchema } from "./layout-solver";
 
 // Import shared schema types (CRITICAL: Single source of truth)
-import type { WebToFigmaSchema, AnalyzedNode } from "../../shared/schema";
+import type { WebToFigmaSchema, ElementNode } from "../../shared/schema";
 
 // Import diagnostic collector for fidelity debugging
 import { DiagnosticCollector } from "./diagnostic-collector";
@@ -259,13 +259,22 @@ class ValidationUtils {
       return null;
     }
 
-    // CRITICAL FIX: Migrate 'tagName' (from shared schema) to 'type' (expected by plugin)
-    // The shared/schema.ts uses 'tagName' but the plugin expects 'type'
-    if (!node.type && node.tagName && typeof node.tagName === "string") {
-      console.log(
-        `🔄 [SCHEMA-MIGRATION] Node ${node.id}: Converting tagName='${node.tagName}' to type`
-      );
-      node.type = node.tagName;
+    // CRITICAL FIX: Migrate 'tagName' OR 'htmlTag' (from shared schema) to 'type'
+    // The shared/schema.ts uses 'htmlTag'/'tagName' but the plugin expects 'type'
+    if (!node.type) {
+      if (node.htmlTag && typeof node.htmlTag === "string") {
+        // Standardize on FRAME for most HTML elements, TEXT for text nodes if not specified
+        // Logic: specific types (TEXT, IMAGE, VECTOR) should be set by extension
+        // If missing, default to FRAME which is the safe container type
+        node.type = "FRAME";
+
+        // Use htmlTag as name if name is missing
+        if (!node.name) node.name = node.htmlTag;
+      } else if (node.tagName && typeof node.tagName === "string") {
+        // Legacy schema compatibility
+        node.type = "FRAME";
+        if (!node.name) node.name = node.tagName;
+      }
     }
 
     if (!node.type || typeof node.type !== "string") {
@@ -1903,11 +1912,11 @@ export class EnhancedFigmaImporter {
         }
 
         // PHASE 1 OPTIMIZATION: Process children in PARALLEL batches instead of sequentially
-        // RULE 6.1: Sort by stacking context (z-index, position, opacity, transform)
+        // CRITICAL FIX: Use DOM order for processing to ensure correct Auto Layout stacking.
+        // Previous sorting by Z-Index/Stacking Context caused positioned elements (like headers)
+        // to be appended last, appearing at the bottom of Auto Layout frames.
         if (validated.children && Array.isArray(validated.children)) {
-          const sortedChildren = this.sortChildrenByStackingContext(
-            validated.children
-          );
+          const sortedChildren = validated.children; // Maintain DOM order
 
           // Process children in parallel batches
           for (let i = 0; i < sortedChildren.length; i += batchSize) {
@@ -2063,22 +2072,8 @@ export class EnhancedFigmaImporter {
         );
 
         // FIDELITY FIX: Sort children by z-index before building
-        const sortedChildren = (bodyNode.children || []).sort(
-          (a: any, b: any) => {
-            const zA =
-              typeof a.zIndex === "number"
-                ? a.zIndex
-                : a.layoutContext?.zIndex && a.layoutContext.zIndex !== "auto"
-                ? parseInt(a.layoutContext.zIndex, 10)
-                : 0;
-            const zB =
-              typeof b.zIndex === "number"
-                ? b.zIndex
-                : b.layoutContext?.zIndex && b.layoutContext.zIndex !== "auto"
-                ? parseInt(b.layoutContext.zIndex, 10)
-                : 0;
-            return zA - zB;
-          }
+        const sortedChildren = this.sortChildrenByStackingContext(
+          bodyNode.children || []
         );
 
         for (const child of sortedChildren) {
@@ -3644,7 +3639,7 @@ export class EnhancedFigmaImporter {
         );
       }
 
-      figma.notify(message + '. See console for details.', { timeout: 6000 });
+      figma.notify(message + ". See console for details.", { timeout: 6000 });
     } else {
       figma.notify(
         `✅ Import complete: ${report.successfulElements} elements created!`

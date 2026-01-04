@@ -13,7 +13,7 @@ import type {
   NodeDiagnostic,
   ImportDiagnosticSummary,
   ImportDiagnosticExport,
-  AnalyzedNode,
+  ElementNode,
 } from "../../shared/schema";
 
 /**
@@ -38,7 +38,9 @@ export class DiagnosticCollector {
   };
 
   constructor(sourceUrl: string) {
-    this.importId = `import-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+    this.importId = `import-${Date.now()}-${Math.random()
+      .toString(36)
+      .substr(2, 9)}`;
     this.sourceUrl = sourceUrl;
     this.startTime = Date.now();
   }
@@ -125,7 +127,7 @@ export class DiagnosticCollector {
    */
   verifyMapping(
     schemaNodeId: string,
-    schemaNode: AnalyzedNode,
+    schemaNode: ElementNode,
     figmaNode: SceneNode | null
   ): void {
     const tracking = this.getOrCreateTracking(schemaNodeId);
@@ -171,19 +173,22 @@ export class DiagnosticCollector {
     if (expectedEffects !== actualEffects) countMismatches.push("effects");
     if (expectedChildren !== actualChildren) countMismatches.push("children");
 
-    // SAFETY: Handle hasLayout:true/hasRect:false cases - rect may be undefined
-    const expectedWidth = schemaNode.rect?.width ?? 0;
-    const expectedHeight = schemaNode.rect?.height ?? 0;
+    // SAFETY: Handle hasLayout:true/hasRect:false cases - layout may be undefined
+    const expectedWidth = schemaNode.layout?.width ?? 0;
+    const expectedHeight = schemaNode.layout?.height ?? 0;
 
-    const dimensionMismatch = actualDimensions && schemaNode.rect && (expectedWidth > 0 || expectedHeight > 0)
-      ? Math.abs(actualDimensions.width - expectedWidth) > 1 ||
-        Math.abs(actualDimensions.height - expectedHeight) > 1
-      : false;
+    const dimensionMismatch =
+      actualDimensions &&
+      schemaNode.layout &&
+      (expectedWidth > 0 || expectedHeight > 0)
+        ? Math.abs(actualDimensions.width - expectedWidth) > 1 ||
+          Math.abs(actualDimensions.height - expectedHeight) > 1
+        : false;
 
     tracking.mapping = {
       schemaNodeId,
       figmaNodeId: figmaNode?.id ?? null,
-      schemaType: schemaNode.tagName,
+      schemaType: schemaNode.htmlTag,
       figmaType,
       expectedDimensions: {
         width: expectedWidth,
@@ -201,7 +206,9 @@ export class DiagnosticCollector {
 
     // Auto-detect white blank frames
     if (figmaNode && actualFills === 0 && expectedFills > 0) {
-      tracking.warnings.push("WHITE_BLANK_FRAME: Expected fills but none applied");
+      tracking.warnings.push(
+        "WHITE_BLANK_FRAME: Expected fills but none applied"
+      );
     }
 
     // Auto-detect dimension mismatches
@@ -299,7 +306,10 @@ export class DiagnosticCollector {
         summary.failedNodes.push(nodeId);
       }
 
-      if (tracking.mapping?.fillsCount.actual === 0 && tracking.mapping?.fillsCount.expected > 0) {
+      if (
+        tracking.mapping?.fillsCount.actual === 0 &&
+        tracking.mapping?.fillsCount.expected > 0
+      ) {
         summary.whiteBlankFrames.push(nodeId);
       }
 
@@ -359,17 +369,19 @@ export class DiagnosticCollector {
     return this.nodeTracking.get(schemaNodeId)!;
   }
 
-  private countExpectedEffects(node: AnalyzedNode): number {
+  private countExpectedEffects(node: ElementNode): number {
     let count = 0;
 
     // Count CSS filters
-    if (node.cssFilter) {
-      // Parse filter string to count individual effects
-      const filters = node.cssFilter.split(/\)\s+(?=[a-z])/);
-      count += filters.length;
+    if (node.filters) {
+      count += node.filters.length;
     }
 
-    // Other effect sources could be counted here
+    // Count effects array
+    if (node.effects) {
+      count += node.effects.length;
+    }
+
     return count;
   }
 
@@ -398,7 +410,9 @@ export class DiagnosticCollector {
     return hasTransform && (!hasFills || !hasChildren) && !isComplete;
   }
 
-  private determineFailurePoint(tracking: NodeTracking): PipelinePhase | undefined {
+  private determineFailurePoint(
+    tracking: NodeTracking
+  ): PipelinePhase | undefined {
     const allPhases: PipelinePhase[] = [
       "CREATED",
       "PARENTED",

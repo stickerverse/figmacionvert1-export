@@ -7,7 +7,9 @@ export class PageScroller {
     onProgress?: (progress: number) => void
   ): Promise<void> {
     this.originalY = window.scrollY;
-    console.log(`📜 Starting page scroll (will restore to ${this.originalY}px)...`);
+    console.log(
+      `📜 Starting page scroll (will restore to ${this.originalY}px)...`
+    );
 
     try {
       const viewportHeight = window.innerHeight;
@@ -25,6 +27,11 @@ export class PageScroller {
       for (let i = 0; i <= maxScrollDepthScreens; i++) {
         const scrollTo = i * viewportHeight;
 
+        // Safety check: Don't scroll way past the document
+        if (scrollTo > currentHeight + viewportHeight) {
+          break;
+        }
+
         // Scroll with precise positioning
         window.scrollTo({
           top: scrollTo,
@@ -37,8 +44,9 @@ export class PageScroller {
           onProgress(Math.min(100, (i / Math.max(1, dynamicSteps)) * 100));
         }
 
-        // Wait for content to load and settle
-        await this.wait(200);
+        // Wait for content to load and settle using advanced MutationObserver logic
+        // CRITICAL FIX: Use "Smart Wait" that detects actual DOM activity
+        await this.waitForDOMStability(500, 2000);
 
         // Check for height stability to prevent infinite scroll
         const newHeight = Math.max(
@@ -46,23 +54,27 @@ export class PageScroller {
           document.documentElement.scrollHeight
         );
 
-        if (newHeight === previousHeight) {
-          stableHeightCount++;
-          // If height hasn't changed for 3 consecutive checks, we're likely done
-          if (stableHeightCount >= 3) {
-            console.log(`📜 Page height stabilized at ${newHeight}px (step ${i})`);
-            break;
-          }
-        } else {
-          stableHeightCount = 0;
+        // If the page grew, update our specific target height
+        if (newHeight > currentHeight) {
           currentHeight = newHeight;
+          stableHeightCount = 0; // Reset stability check as content is loading
+        } else {
+          stableHeightCount++;
         }
+
         previousHeight = newHeight;
 
-        // Hard stop if we've reached the calculated end
-        if (scrollTo + viewportHeight >= newHeight) {
-          console.log(`📜 Reached page end at ${newHeight}px (step ${i})`);
-          break;
+        // CRITICAL FIX: Only stop if we are actually at the bottom AND height isn't growing
+        // Check if we are at the bottom (allow 10px buffer)
+        const isAtBottom = window.scrollY + viewportHeight >= newHeight - 10;
+
+        if (isAtBottom) {
+          // If at bottom, we check if height is stable
+          // If height hasn't changed for 3 checks while AT THE BOTTOM, we are done
+          if (stableHeightCount >= 3) {
+            console.log(`📜 Reached page end at ${newHeight}px (step ${i})`);
+            break;
+          }
         }
       }
     } finally {
@@ -71,6 +83,61 @@ export class PageScroller {
       window.scrollTo({ top: this.originalY, behavior: "auto" });
       await this.wait(300);
     }
+  }
+
+  /**
+   * ROBUST: Wait for DOM to stabilize (no mutations for settleTime)
+   * or until maxWaitTime is reached.
+   */
+  private waitForDOMStability(
+    settleTime: number,
+    maxWaitTime: number
+  ): Promise<void> {
+    return new Promise((resolve) => {
+      let timeout: any;
+      let lastMutation = Date.now();
+
+      const observer = new MutationObserver(() => {
+        lastMutation = Date.now();
+        // Debounce: verify again after settleTime
+        clearTimeout(timeout);
+        timeout = setTimeout(checkStability, settleTime);
+      });
+
+      observer.observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        characterData: true,
+      });
+
+      // Polling check
+      const checkTimer = setInterval(checkStability, 100);
+
+      // Failsafe max wait
+      const maxTimeout = setTimeout(() => {
+        cleanup("MAX_WAIT");
+      }, maxWaitTime);
+
+      function checkStability() {
+        const now = Date.now();
+        if (now - lastMutation >= settleTime) {
+          cleanup("STABLE");
+        }
+      }
+
+      function cleanup(reason: string) {
+        observer.disconnect();
+        clearInterval(checkTimer);
+        clearTimeout(timeout);
+        clearTimeout(maxTimeout);
+        // console.log(`DOM Stability Reached: ${reason}`); // Optional log
+        resolve();
+      }
+
+      // Start initial debounce
+      timeout = setTimeout(checkStability, settleTime);
+    });
   }
 
   /**

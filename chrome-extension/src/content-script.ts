@@ -55,6 +55,7 @@ console.log("If you see this, content-script.js is executing!");
       if (this._isCancelled) return;
       this._isCancelled = true;
       this._cancelReason = reason;
+      this.disableUnloadProtection(); // Clean up listener
       console.warn(
         `🛑 [SESSION] Capture cancelled: ${reason} (id: ${this.captureId})`
       );
@@ -71,6 +72,26 @@ console.log("If you see this, content-script.js is executing!");
         );
       }
     }
+
+    /**
+     * Prevent accidental navigation/closing during capture
+     */
+    enableUnloadProtection() {
+      window.addEventListener("beforeunload", this._handleBeforeUnload);
+    }
+
+    disableUnloadProtection() {
+      window.removeEventListener("beforeunload", this._handleBeforeUnload);
+    }
+
+    private _handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (this._isCancelled) return;
+      // Standard way to trigger browser "Are you sure?" dialog
+      e.preventDefault();
+      e.returnValue =
+        "Capture is in progress. Leaving now will cancel the capture.";
+      return e.returnValue;
+    };
   }
 
   /**
@@ -968,6 +989,8 @@ console.log("If you see this, content-script.js is executing!");
         currentSession.cancel("RESTART");
       }
       currentSession = new CaptureSession();
+      // Enable protection against accidental navigation
+      currentSession.enableUnloadProtection();
 
       const startTime = Date.now();
       captureStartTime = startTime; // Store for watchdog diagnostics
@@ -1300,9 +1323,16 @@ console.log("If you see this, content-script.js is executing!");
         return;
       }
 
-      if (window.location.href !== startUrl) {
+      // Compare only origin + pathname to avoid false cancellation from query param changes
+      // (e.g., analytics UTM updates, ad trackers, hash changes in SPAs)
+      const startUrlObj = new URL(startUrl);
+      const currentUrlObj = new URL(window.location.href);
+      const startBase = startUrlObj.origin + startUrlObj.pathname;
+      const currentBase = currentUrlObj.origin + currentUrlObj.pathname;
+
+      if (currentBase !== startBase) {
         console.warn(
-          `🛑 [NAVIGATION] URL changed during capture: ${startUrl} → ${window.location.href}`
+          `🛑 [NAVIGATION] Page navigated during capture: ${startBase} → ${currentBase}`
         );
         session.cancel("CAPTURE_CANCELLED_NAVIGATION");
         navigationAbortController.abort();
@@ -1659,7 +1689,10 @@ console.log("If you see this, content-script.js is executing!");
       resetWatchdog();
 
       // Wait longer to respect Chrome's MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND quota (2 per second)
-      await wait(600);
+      // CRITICAL FIX: Add explicit settle time (1000ms) to allow layout shifts/lazy loads to finalize
+      // before starting extraction. This prevents "missing elements" that were just scrolled into view.
+      console.log("⏱️ Waiting for layout to settle (1000ms)...");
+      await wait(1000);
 
       // Extract DOM
       console.log("📍 [STEP 4/4] Extracting DOM structure...");

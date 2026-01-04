@@ -641,8 +641,8 @@ app.use((req, _res, next) => {
     'http://127.0.0.1:8888',
   ];
 
-  // Development mode flag - set to false for production
-  const DEV_MODE = true;
+  // Development mode flag - automatically set based on NODE_ENV
+  const DEV_MODE = process.env.NODE_ENV !== 'production';
 
   app.use(
     cors({
@@ -659,6 +659,12 @@ app.use((req, _res, next) => {
             console.warn('[CORS] Blocked no-origin request in production mode');
             return callback(new Error('Not allowed by CORS (no origin)'));
           }
+        }
+        
+        // Handle "null" origin (common in local dev / sandboxed iframes / Figma plugins)
+        // CRITICAL FIX: Always allow 'null' origin for Figma plugins, regardless of environment
+        if (origin === 'null') {
+          return callback(null, true);
         }
 
         // Check if origin matches any allowed pattern
