@@ -1,0 +1,76 @@
+{
+  "id": "node_0",
+  "type": "FRAME",
+  "name": "nav",
+  "htmlTag": "nav",
+  "role": "navigation",
+  "cssClasses": ["navbar", "main-nav"],
+  "rect": {
+    "top": 0,
+    "left": 0,
+    "width": 1200,
+    "height": 60
+  },
+  "computedStyle": {
+    "display": "flex",
+    "flexDirection": "row",
+    "justifyContent": "space-between",
+    "alignItems": "center"
+  },
+  "children": [
+    {
+      "id": "node_1",
+      "type": "TEXT",
+      "name": "Logo",
+      "htmlTag": "a",
+      "text": "MyBrand",
+      "rect": {
+        "top": 15,
+        "left": 20,
+        "width": 100,
+        "height": 30
+      }
+    },
+    {
+      "id": "node_2",
+      "type": "FRAME",
+      "name": "nav-links",
+      "htmlTag": "div",
+      "cssClasses": ["nav-links"],
+      "rect": {
+        "top": 10,
+        "left": 400,
+        "width": 400,
+        "height": 40
+      },
+      "computedStyle": {
+        "display": "flex",
+        "flexDirection": "row",
+        "gap": "20px"
+      },
+      "children": [
+        {
+          "id": "node_3",
+          "type": "TEXT",
+          "htmlTag": "a",
+          "text": "Home",
+          "rect": { "top": 10, "left": 400, "width": 60, "height": 40 }
+        },
+        {
+          "id": "node_4",
+          "type": "TEXT",
+          "htmlTag": "a",
+          "text": "About",
+          "rect": { "top": 10, "left": 480, "width": 60, "height": 40 }
+        },
+        {
+          "id": "node_5",
+          "type": "TEXT",
+          "htmlTag": "a",
+          "text": "Contact",
+          "rect": { "top": 10, "left": 560, "width": 80, "height": 40 }
+        }
+      ]
+    }
+  ]
+}

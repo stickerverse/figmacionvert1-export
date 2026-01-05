@@ -30,6 +30,7 @@ import {
   exportDebugArtifact,
 } from "./hierarchy-inference/diagnostics";
 import { ProfessionalLayoutSolver, prepareLayoutSchema } from "./layout-solver";
+import { optimizeFigmaTree, type FigmaOptimizationOptions } from "./figma-tree-optimizer";
 
 // Import shared schema types (CRITICAL: Single source of truth)
 import type { WebToFigmaSchema, ElementNode } from "../../shared/schema";
@@ -59,6 +60,14 @@ export interface EnhancedImportOptions {
   enableMemoryCleanup?: boolean;
   validateTextNodes?: boolean;
   useHierarchyInference?: boolean; // Default: true - use hierarchy inference to improve tree structure
+
+  // Semantic Tree Optimization
+  enableSemanticTreeOptimization?: boolean; // Enable post-import tree structure improvements
+  semanticNaming?: boolean; // Apply semantic naming (Header, Navigation, etc.)
+  detectComponents?: boolean; // Find and create reusable component patterns
+  groupByRole?: boolean; // Group into Header/Main/Footer sections
+  addVisualMarkers?: boolean; // Add emoji prefixes and color coding
+  minComponentInstances?: number; // Minimum instances to create component (default: 3)
 }
 
 export interface ImageCreationResult {
@@ -408,7 +417,7 @@ export class EnhancedFigmaImporter {
       enableDebugMode: false,
       retryFailedImages: true,
       enableProgressiveLoading: false,
-      maxImportDuration: 300000, // 5 minutes
+      maxImportDuration: 600000, // 10 minutes (increased from 5 for complex pages)
       enableMemoryCleanup: true,
       validateTextNodes: true,
       useHierarchyInference: false, // Default: disabled (hierarchy inference has bugs that collapse nodes)
@@ -740,6 +749,38 @@ export class EnhancedFigmaImporter {
 
       // Step 6: Process all nodes with batching
       await this.processNodesWithBatchingRobust(mainFrame);
+      this.checkTimeout();
+
+      // Step 7: Semantic Tree Optimization (NEW)
+      if (this.options.enableSemanticTreeOptimization !== false) {
+        this.postProgress("Optimizing tree structure...", 85);
+        console.log("🎨 [OPTIMIZER] Starting semantic tree optimization...");
+
+        const optimizationOptions: FigmaOptimizationOptions = {
+          enableAutoLayout: this.options.applyAutoLayout ?? true,
+          detectComponents: this.options.detectComponents ?? true,
+          groupByRole: this.options.groupByRole ?? false, // Conservative default
+          applyNamingConventions: this.options.semanticNaming ?? true,
+          addVisualMarkers: this.options.addVisualMarkers ?? true,
+          colorCodeByRole: this.options.addVisualMarkers ?? false, // Conservative
+          minComponentInstances: this.options.minComponentInstances ?? 3,
+          createComponentVariants: false, // Don't replace instances by default
+          useAutoLayoutPadding: true,
+          addSectionDividers: false,
+        };
+
+        try {
+          await optimizeFigmaTree(mainFrame, this.data.root, optimizationOptions);
+          console.log("✅ [OPTIMIZER] Tree optimization complete");
+          this.postProgress("Tree optimization complete", 90);
+        } catch (optimizationError) {
+          console.warn(
+            "⚠️ [OPTIMIZER] Tree optimization failed, continuing:",
+            optimizationError
+          );
+          // Continue without optimization rather than failing the entire import
+        }
+      }
       this.checkTimeout();
 
       // CRITICAL FIX: Ensure main frame background matches document background color
@@ -1853,7 +1894,7 @@ export class EnhancedFigmaImporter {
       parent: FrameNode | SceneNode,
       options: { batchSize?: number } = {}
     ): Promise<SceneNode | null> => {
-      const batchSize = options.batchSize || 50; // Optimized batch size for stability and speed
+      const batchSize = options.batchSize || 100; // Increased from 50 for faster import of large pages
 
       // Validate node data
       const validated = ValidationUtils.validateNodeData(nodeData);

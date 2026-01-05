@@ -570,7 +570,7 @@ export class NodeBuilder {
     nodeId: string
   ): { width: number; height: number } {
     // Handle zero or negative dimensions
-    const minDimension = 0.1; // Minimum visible size in Figma
+    const minDimension = 0.01; // Minimum visible size in Figma
 
     let validWidth = width;
     let validHeight = height;
@@ -950,8 +950,8 @@ export class NodeBuilder {
     const frame = figma.createFrame();
     frame.name = data.name || "Frame";
     frame.resize(
-      Math.max(this.roundForPixelPerfection(data.layout?.width || 1), 1),
-      Math.max(this.roundForPixelPerfection(data.layout?.height || 1), 1)
+      Math.max(this.roundForPixelPerfection(data.layout?.width || 1), 0.01),
+      Math.max(this.roundForPixelPerfection(data.layout?.height || 1), 0.01)
     );
     frame.fills = []; // Start transparent
     return frame;
@@ -961,8 +961,8 @@ export class NodeBuilder {
     const rect = figma.createRectangle();
     rect.name = data.name || "Rectangle";
     rect.resize(
-      Math.max(this.roundForPixelPerfection(data.layout?.width || 1), 1),
-      Math.max(this.roundForPixelPerfection(data.layout?.height || 1), 1)
+      Math.max(this.roundForPixelPerfection(data.layout?.width || 1), 0.01),
+      Math.max(this.roundForPixelPerfection(data.layout?.height || 1), 0.01)
     );
     rect.fills = []; // Start transparent
     rect.strokes = [];
@@ -1147,8 +1147,14 @@ export class NodeBuilder {
         const placeholder = figma.createRectangle();
         placeholder.name = `${data.name || "Text"} (font failed)`;
         placeholder.resize(
-          Math.max(this.roundForPixelPerfection(data.layout?.width || 100), 1),
-          Math.max(this.roundForPixelPerfection(data.layout?.height || 20), 1)
+          Math.max(
+            this.roundForPixelPerfection(data.layout?.width || 100),
+            0.01
+          ),
+          Math.max(
+            this.roundForPixelPerfection(data.layout?.height || 20),
+            0.01
+          )
         );
         placeholder.fills = [
           { type: "SOLID", color: { r: 0.9, g: 0.9, b: 0.9 } },
@@ -1805,8 +1811,8 @@ export class NodeBuilder {
       const frame = figma.createFrame();
       frame.name = data.name || "Video";
       frame.resize(
-        Math.max(this.roundForPixelPerfection(data.layout?.width || 1), 1),
-        Math.max(this.roundForPixelPerfection(data.layout?.height || 1), 1)
+        Math.max(this.roundForPixelPerfection(data.layout?.width || 1), 0.01),
+        Math.max(this.roundForPixelPerfection(data.layout?.height || 1), 0.01)
       );
       frame.fills = [];
 
@@ -1880,8 +1886,8 @@ export class NodeBuilder {
     const rect = figma.createRectangle();
     rect.name = data.name || "Image";
     rect.resize(
-      Math.max(this.roundForPixelPerfection(data.layout?.width || 1), 1),
-      Math.max(this.roundForPixelPerfection(data.layout?.height || 1), 1)
+      Math.max(this.roundForPixelPerfection(data.layout?.width || 1), 0.01),
+      Math.max(this.roundForPixelPerfection(data.layout?.height || 1), 0.01)
     );
 
     // 🔥 CRITICAL: schema uses imageHash – prefer that, but still support imageAssetId.
@@ -1954,8 +1960,8 @@ export class NodeBuilder {
         // For object-fit: none, resize rectangle to intrinsic dimensions to prevent scaling
         if (data.imageFit === "none" && intrinsicW > 0 && intrinsicH > 0) {
           rect.resize(
-            Math.max(this.roundForPixelPerfection(intrinsicW), 1),
-            Math.max(this.roundForPixelPerfection(intrinsicH), 1)
+            Math.max(this.roundForPixelPerfection(intrinsicW), 0.01),
+            Math.max(this.roundForPixelPerfection(intrinsicH), 0.01)
           );
           console.log(
             `✅ [PIXEL-PERFECT] Resized ${
@@ -2073,7 +2079,12 @@ export class NodeBuilder {
           }
         } else {
           // No URL available, use the fallback
-          rect.fills = [imagePaint];
+
+          // CRITICAL FIX: Replace "empty" rectangle with a meaningful placeholder
+          // This ensures failed images are visible and debuggable
+          const placeholder = await this.createImagePlaceholder(data, hash);
+          rect.remove(); // Remove the empty rectangle
+          return placeholder;
         }
 
         diagnostics.logIssue(
@@ -2091,7 +2102,7 @@ export class NodeBuilder {
             result:
               (imagePaint as any).type === "IMAGE"
                 ? "url fetch succeeded"
-                : "fallback applied",
+                : "placeholder created",
           }
         );
       }
@@ -2142,6 +2153,71 @@ export class NodeBuilder {
     }
 
     return rect;
+  }
+
+  // NEW: Create a visible placeholder for failed images
+  private async createImagePlaceholder(
+    data: any,
+    hash: string | undefined
+  ): Promise<FrameNode> {
+    const frame = figma.createFrame();
+    frame.name = `[MISSING] ${data.name || "Image"}`;
+    const width = Math.max(
+      this.roundForPixelPerfection(data.layout?.width || 1),
+      1
+    );
+    const height = Math.max(
+      this.roundForPixelPerfection(data.layout?.height || 1),
+      1
+    );
+    frame.resize(width, height);
+
+    // Light gray background to indicate missing content
+    frame.fills = [{ type: "SOLID", color: { r: 0.93, g: 0.93, b: 0.93 } }];
+
+    // Dashed border
+    frame.strokes = [{ type: "SOLID", color: { r: 0.8, g: 0.8, b: 0.8 } }];
+    (frame as any).strokeDashPattern = [4, 4];
+
+    // Apply corner radius if present
+    if (data.cornerRadius) {
+      this.applyCornerRadius(frame, data.cornerRadius);
+    }
+
+    try {
+      await figma.loadFontAsync({ family: "Inter", style: "Medium" });
+
+      // "IMAGE MISSING" label
+      const label = figma.createText();
+      label.characters = "IMAGE MISSING";
+      const fontSize = Math.max(10, Math.min(width, height) * 0.1);
+      label.fontSize = fontSize;
+      label.fills = [{ type: "SOLID", color: { r: 0.6, g: 0.6, b: 0.6 } }];
+
+      // Center the label
+      label.x = (width - label.width) / 2;
+      label.y = (height - label.height) / 2;
+      frame.appendChild(label);
+
+      // Hash info for debugging (smaller text)
+      if (hash && height > 40) {
+        await figma.loadFontAsync({ family: "Inter", style: "Regular" });
+        const hashText = figma.createText();
+        hashText.characters =
+          hash.substring(0, 12) + (hash.length > 12 ? "..." : "");
+        hashText.fontSize = Math.max(8, fontSize * 0.6);
+        hashText.fills = [{ type: "SOLID", color: { r: 0.7, g: 0.7, b: 0.7 } }];
+
+        hashText.x = (width - hashText.width) / 2;
+        hashText.y = label.y + label.height + 4;
+        frame.appendChild(hashText);
+      }
+    } catch (e) {
+      // Fallback if font load fails - just keep the gray box
+      console.warn("Failed to create placeholder text", e);
+    }
+
+    return frame;
   }
 
   private async createVector(data: any): Promise<SceneNode | null> {
@@ -2237,8 +2313,8 @@ export class NodeBuilder {
     const component = figma.createComponent();
     component.name = data.name || "Component";
     component.resize(
-      Math.max(this.roundForPixelPerfection(data.layout?.width || 1), 1),
-      Math.max(this.roundForPixelPerfection(data.layout?.height || 1), 1)
+      Math.max(this.roundForPixelPerfection(data.layout?.width || 1), 0.01),
+      Math.max(this.roundForPixelPerfection(data.layout?.height || 1), 0.01)
     );
     component.fills = []; // Start transparent
     return component;
@@ -6728,8 +6804,11 @@ export class NodeBuilder {
     // Normalize coordinates
     const normalizedX = this.roundForPixelPerfection(x);
     const normalizedY = this.roundForPixelPerfection(y);
-    const normalizedWidth = Math.max(this.roundForPixelPerfection(width), 1);
-    const normalizedHeight = Math.max(this.roundForPixelPerfection(height), 1);
+    const normalizedWidth = Math.max(this.roundForPixelPerfection(width), 0.01);
+    const normalizedHeight = Math.max(
+      this.roundForPixelPerfection(height),
+      0.01
+    );
 
     return {
       x: normalizedX,

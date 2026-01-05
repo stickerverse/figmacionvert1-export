@@ -2,8 +2,8 @@ type XYWH = { x: number; y: number; width: number; height: number };
 type ChildBox = { node: SceneNode; x: number; y: number; w: number; h: number };
 
 const POSITION_THRESHOLD = 0.5;
-const OVERLAP_THRESHOLD = 2; // pixels
-const MIN_GAP_VARIANCE_RATIO = 0.3; // 30% variance to consider consistent spacing
+const OVERLAP_THRESHOLD = 4; // pixels - increased from 2 for shadow/transform tolerance
+const MIN_GAP_VARIANCE_RATIO = 0.4; // 40% variance - increased from 30% for real-world sites
 const MIN_ALIGNMENT_THRESHOLD = 0.1; // 10% of container dimension
 
 // Direction detection confidence levels
@@ -645,50 +645,66 @@ function analyzeLayoutCompatibility(
     gridLike: 0,
     transformUsage: 0,
     cssPositioning: 0,
+    schemaHint: 0,
   };
 
-  // Check for overlapping elements (negative factor)
+  // ENHANCED: Check for schema auto-layout hint from DOM extraction
+  const schemaAutoLayout = frame.getPluginData("schemaAutoLayout");
+  if (schemaAutoLayout) {
+    try {
+      const hint = JSON.parse(schemaAutoLayout);
+      if (hint.mode && hint.mode !== "NONE") {
+        factors.schemaHint = 1.0;
+        score += 0.5; // Strong positive signal from CSS flex/grid
+        reasons.push(`CSS ${hint.mode.toLowerCase()} detected`);
+      }
+    } catch {}
+  }
+
+  // Check for overlapping elements (reduced negative factor)
   const overlappingCount = countOverlappingElements(kids);
   if (overlappingCount > 0) {
     factors.overlapping = overlappingCount / kids.length;
-    score -= factors.overlapping * 0.4;
+    score -= factors.overlapping * 0.2; // Reduced from 0.4
     reasons.push(`${overlappingCount} overlapping elements`);
   }
 
-  // Check for complex CSS positioning
+  // Check for complex CSS positioning (reduced negative factor)
   const positionedElements = countPositionedElements(kids);
   if (positionedElements > 0) {
     factors.cssPositioning = positionedElements / kids.length;
-    score -= factors.cssPositioning * 0.3;
+    score -= factors.cssPositioning * 0.15; // Reduced from 0.3
     reasons.push(`${positionedElements} absolutely/fixed positioned elements`);
   }
 
-  // Check for transform usage
+  // Check for transform usage (reduced negative factor)
   const transformedElements = countTransformedElements(kids);
   if (transformedElements > 0) {
     factors.transformUsage = transformedElements / kids.length;
-    score -= factors.transformUsage * 0.2;
+    score -= factors.transformUsage * 0.1; // Reduced from 0.2
     reasons.push(`${transformedElements} transformed elements`);
   }
 
-  // Check grid-like patterns (positive factor)
+  // Check grid-like patterns (increased positive factor)
   if (directionAnalysis.metrics.gridPattern) {
     factors.gridLike = 0.8;
-    score += 0.3;
+    score += 0.4; // Increased from 0.3
     reasons.push("grid-like pattern detected");
   }
 
-  // Check alignment quality (positive factor)
-  if (directionAnalysis.metrics.alignmentScore > 0.7) {
-    score += 0.2;
+  // Check alignment quality (increased positive factor)
+  if (directionAnalysis.metrics.alignmentScore > 0.5) {
+    // Lowered threshold from 0.7
+    score += 0.3; // Increased from 0.2
     reasons.push(
       `good alignment (${directionAnalysis.metrics.alignmentScore.toFixed(2)})`
     );
   }
 
-  // Check spacing consistency (positive factor)
-  if (directionAnalysis.metrics.spacingConsistency > 0.8) {
-    score += 0.2;
+  // Check spacing consistency (increased positive factor)
+  if (directionAnalysis.metrics.spacingConsistency > 0.6) {
+    // Lowered threshold from 0.8
+    score += 0.3; // Increased from 0.2
     reasons.push(
       `consistent spacing (${directionAnalysis.metrics.spacingConsistency.toFixed(
         2
@@ -696,8 +712,8 @@ function analyzeLayoutCompatibility(
     );
   }
 
-  // Direction confidence factor
-  score += directionAnalysis.confidence * 0.1;
+  // Direction confidence factor (increased)
+  score += directionAnalysis.confidence * 0.2; // Increased from 0.1
 
   // Base score for simple layouts
   if (kids.length <= 5 && factors.overlapping === 0) {
@@ -705,7 +721,20 @@ function analyzeLayoutCompatibility(
     reasons.push("simple layout");
   }
 
-  const useAutoLayout = score > 0.1; // Threshold for Auto Layout usage
+  // ENHANCED: Kids with consistent sizes are good candidates
+  const sizes = kids.map((k) => k.w * k.h);
+  if (sizes.length > 1) {
+    const avgSize = sizes.reduce((a, b) => a + b, 0) / sizes.length;
+    const sizeVariance =
+      sizes.reduce((sum, s) => sum + Math.abs(s - avgSize), 0) / sizes.length;
+    if (sizeVariance / avgSize < 0.3) {
+      // Less than 30% size variance
+      score += 0.15;
+      reasons.push("consistent child sizes");
+    }
+  }
+
+  const useAutoLayout = score > -0.1; // LOWERED threshold from 0.1 to -0.1
   const confidence = Math.min(Math.abs(score), 1.0);
 
   return {
@@ -836,6 +865,36 @@ export function upgradeToAutoLayout(
   const spacing = computeItemSpacing(direction, kids);
   const { primary, counter } = inferAlignment(direction, frameBox, kids);
 
+  // ENHANCED: Detect wrapping and calculate counter-axis spacing
+  const wrapAnalysis = detectWrappingPattern(kids, frameBox);
+  let counterAxisSpacing = 0;
+  if (wrapAnalysis.hasWrapping && wrapAnalysis.wrapLines > 1) {
+    // Calculate spacing between rows/columns
+    if (direction === "HORIZONTAL") {
+      const yGroups = groupByPosition(kids, "y", 10);
+      if (yGroups.length > 1) {
+        const gaps: number[] = [];
+        for (let i = 1; i < yGroups.length; i++) {
+          const prevMax = Math.max(...yGroups[i - 1].map((k) => k.y + k.h));
+          const curMin = Math.min(...yGroups[i].map((k) => k.y));
+          gaps.push(curMin - prevMax);
+        }
+        counterAxisSpacing = Math.max(0, median(gaps));
+      }
+    } else {
+      const xGroups = groupByPosition(kids, "x", 10);
+      if (xGroups.length > 1) {
+        const gaps: number[] = [];
+        for (let i = 1; i < xGroups.length; i++) {
+          const prevMax = Math.max(...xGroups[i - 1].map((k) => k.x + k.w));
+          const curMin = Math.min(...xGroups[i].map((k) => k.x));
+          gaps.push(curMin - prevMax);
+        }
+        counterAxisSpacing = Math.max(0, median(gaps));
+      }
+    }
+  }
+
   const overlapping = new Set<SceneNode>();
   const sorted = kids.slice().sort(sortVisual);
   for (let i = 1; i < sorted.length; i++) {
@@ -843,7 +902,8 @@ export function upgradeToAutoLayout(
     const b = sorted[i];
     const overlapX = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
     const overlapY = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
-    if (overlapX > POSITION_THRESHOLD && overlapY > POSITION_THRESHOLD) {
+    // ENHANCED: Use OVERLAP_THRESHOLD for consistency
+    if (overlapX > OVERLAP_THRESHOLD && overlapY > OVERLAP_THRESHOLD) {
       overlapping.add(b.node);
     }
   }
@@ -857,6 +917,17 @@ export function upgradeToAutoLayout(
   frame.primaryAxisAlignItems = primary;
   frame.counterAxisAlignItems = counter;
 
+  // ENHANCED: Apply flex-wrap if detected
+  if (wrapAnalysis.hasWrapping && wrapAnalysis.wrapLines > 1) {
+    frame.layoutWrap = "WRAP";
+    if (counterAxisSpacing > 0) {
+      frame.counterAxisSpacing = counterAxisSpacing;
+    }
+    console.log(
+      `  Applied WRAP with ${wrapAnalysis.wrapLines} lines, counter-axis spacing: ${counterAxisSpacing}px`
+    );
+  }
+
   // Store successful layout analysis
   frame.setPluginData(
     "layoutAnalysis",
@@ -869,6 +940,7 @@ export function upgradeToAutoLayout(
       directionReason: directionAnalysis.reason,
       factors: layoutDecision.factors,
       metrics: directionAnalysis.metrics,
+      wrap: wrapAnalysis.hasWrapping,
     })
   );
 
@@ -894,7 +966,51 @@ export function upgradeToAutoLayout(
       }
     }
   }
+
+  // ENHANCED: Recursively apply auto-layout to child containers
+  for (const kid of kids) {
+    if (kid.node.type === "FRAME" || kid.node.type === "GROUP") {
+      const childFrame = kid.node as FrameNode | GroupNode;
+      // Only recurse if child has children and isn't already in auto-layout
+      if (childFrame.children && childFrame.children.length > 1) {
+        if (
+          kid.node.type === "GROUP" ||
+          (kid.node as FrameNode).layoutMode === "NONE"
+        ) {
+          upgradeToAutoLayout(childFrame);
+        }
+      }
+    }
+  }
+
   return frame;
+}
+
+// Helper function to group children by position
+function groupByPosition(
+  kids: ChildBox[],
+  axis: "x" | "y",
+  tolerance: number
+): ChildBox[][] {
+  const groups: ChildBox[][] = [];
+  const sortedKids = kids.slice().sort((a, b) => a[axis] - b[axis]);
+
+  let currentGroup: ChildBox[] = [sortedKids[0]];
+  let groupPos = sortedKids[0][axis];
+
+  for (let i = 1; i < sortedKids.length; i++) {
+    const kid = sortedKids[i];
+    if (Math.abs(kid[axis] - groupPos) <= tolerance) {
+      currentGroup.push(kid);
+    } else {
+      groups.push(currentGroup);
+      currentGroup = [kid];
+      groupPos = kid[axis];
+    }
+  }
+  if (currentGroup.length > 0) groups.push(currentGroup);
+
+  return groups;
 }
 
 type LayoutValidationResult = {

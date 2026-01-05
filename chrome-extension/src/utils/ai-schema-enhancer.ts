@@ -98,6 +98,7 @@ export class AISchemaEnhancer {
     this.enhanceNodeWithColorPalette(node, schema);
     this.enhanceNodeWithMLDetections(node, schema);
     this.enhanceNodeWithTypography(node);
+    this.enhanceNodeWithSpacing(node);
     this.enhanceNodeLayout(node);
 
     // Recursively enhance children
@@ -304,6 +305,57 @@ export class AISchemaEnhancer {
       }
 
       this.enhancementsApplied.componentsEnhanced++;
+    }
+  }
+
+  /**
+   * Normalize spacing/padding to spacing scale values
+   */
+  private enhanceNodeWithSpacing(node: ElementNode): void {
+    if (!this.aiContext.spacingScale || !this.aiContext.spacingScale.scale)
+      return;
+
+    const scale = this.aiContext.spacingScale.scale as number[];
+    if (!Array.isArray(scale) || scale.length === 0) return;
+
+    const nodeAny = node as any;
+
+    // Normalize padding if present in computedStyle
+    if (nodeAny.computedStyle?.padding) {
+      const paddingStr = nodeAny.computedStyle.padding;
+      const paddingMatch = paddingStr.match(/(\d+(?:\.\d+)?)/);
+      if (paddingMatch) {
+        const currentPadding = parseFloat(paddingMatch[1]);
+        const nearestSpacing = this.findNearestValue(currentPadding, scale);
+
+        if (Math.abs(nearestSpacing - currentPadding) <= 4) {
+          // Within 4px tolerance
+          const originalPadding = currentPadding;
+          nodeAny.computedStyle.padding = `${nearestSpacing}px`;
+          nodeAny.normalizedPadding = true;
+          nodeAny.originalPadding = originalPadding;
+          console.log(
+            `[AI-Enhancer] ✅ Normalized padding for ${node.name}: ${originalPadding}px → ${nearestSpacing}px`
+          );
+        }
+      }
+    }
+
+    // Normalize margin if present
+    if (nodeAny.computedStyle?.margin) {
+      const marginStr = nodeAny.computedStyle.margin;
+      const marginMatch = marginStr.match(/(\d+(?:\.\d+)?)/);
+      if (marginMatch) {
+        const currentMargin = parseFloat(marginMatch[1]);
+        const nearestSpacing = this.findNearestValue(currentMargin, scale);
+
+        if (Math.abs(nearestSpacing - currentMargin) <= 4) {
+          const originalMargin = currentMargin;
+          nodeAny.computedStyle.margin = `${nearestSpacing}px`;
+          nodeAny.normalizedMargin = true;
+          nodeAny.originalMargin = originalMargin;
+        }
+      }
     }
   }
 
@@ -547,6 +599,17 @@ export class AISchemaEnhancer {
       sizes.push(base * Math.pow(ratio, i));
     }
     return sizes;
+  }
+
+  /**
+   * Find nearest value in an array
+   */
+  private findNearestValue(target: number, values: number[]): number {
+    return values.reduce((nearest, current) =>
+      Math.abs(current - target) < Math.abs(nearest - target)
+        ? current
+        : nearest
+    );
   }
 
   /**

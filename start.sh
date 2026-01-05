@@ -36,9 +36,10 @@ SKIP_INSTALL="${SKIP_INSTALL:-0}"
 SKIP_BUILD="${SKIP_BUILD:-0}"
 WATCH="${WATCH:-0}"
 
-# Auto-skip install if node_modules already exists
-if [ -d "node_modules" ] && [ "$SKIP_INSTALL" = "0" ]; then
-  echo -e "${CYAN}ℹ️ node_modules detected, skipping npm install (use SKIP_INSTALL=0 to force)${NC}"
+# Auto-skip install if node_modules already exists, unless FORCE_INSTALL=1 is set
+FORCE_INSTALL="${FORCE_INSTALL:-0}"
+if [ -d "node_modules" ] && [ "$SKIP_INSTALL" = "0" ] && [ "$FORCE_INSTALL" = "0" ]; then
+  echo -e "${CYAN}ℹ️ node_modules detected, skipping npm install (use FORCE_INSTALL=1 to force)${NC}"
   SKIP_INSTALL=1
 fi
 
@@ -340,7 +341,7 @@ fi
 
 # Start server in background with output redirection
 echo -e "${CYAN}🚀 Starting server process...${NC}"
-node handoff-server.cjs >> handoff-server.log 2>&1 &
+node handoff-server.cjs > handoff-server.log 2>&1 &
 HANDOFF_PID=$!
 
 # Wait a moment for process to start

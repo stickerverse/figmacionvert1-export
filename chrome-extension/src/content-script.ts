@@ -3,6 +3,7 @@ import { PageScroller } from "./utils/page-scroller";
 import { SelectionOverlay } from "./content-scripts/selection-overlay";
 import { createTrustedHTML } from "./utils/trusted-types";
 import { enhanceSchemaWithAI } from "./utils/ai-schema-enhancer";
+import { diagnostics, emitInfo, emitError, emitFatal } from "./utils/diagnostics-bus";
 // Add type definition for window chunk storage
 declare global {
   interface Window {
@@ -34,6 +35,7 @@ console.log("If you see this, content-script.js is executing!");
     public readonly startedAt: number;
     private _isCancelled: boolean = false;
     private _cancelReason: string | null = null;
+    private _keepAliveInterval: any = null;
 
     constructor() {
       this.captureId = `cap-${Date.now()}-${Math.random()
@@ -41,6 +43,7 @@ console.log("If you see this, content-script.js is executing!");
         .slice(2)}`;
       this.startedAt = Date.now();
       console.log(`🎬 [SESSION] Started capture session: ${this.captureId}`);
+      this.startKeepAlive();
     }
 
     get isCancelled(): boolean {
@@ -55,6 +58,8 @@ console.log("If you see this, content-script.js is executing!");
       if (this._isCancelled) return;
       this._isCancelled = true;
       this._cancelReason = reason;
+      this._cancelReason = reason;
+      this.stopKeepAlive();
       this.disableUnloadProtection(); // Clean up listener
       console.warn(
         `🛑 [SESSION] Capture cancelled: ${reason} (id: ${this.captureId})`
@@ -92,6 +97,33 @@ console.log("If you see this, content-script.js is executing!");
         "Capture is in progress. Leaving now will cancel the capture.";
       return e.returnValue;
     };
+
+    /**
+     * Sends a ping to the background script every 20s to keep the Service Worker alive.
+     * Service Workers can go idle after 30s of "inactivity" (even if awaiting a promise).
+     */
+    private startKeepAlive() {
+      if (this._keepAliveInterval) clearInterval(this._keepAliveInterval);
+
+      this._keepAliveInterval = setInterval(() => {
+        if (this._isCancelled) {
+          this.stopKeepAlive();
+          return;
+        }
+
+        // Use a lightweight message just to wake up the SW
+        safeRuntimeSendMessage({ type: "PING" })?.catch(() => {
+          // Ignore errors from ping, it's best-effort
+        });
+      }, 10000); // 10 seconds - more frequent to prevent SW from timing out
+    }
+
+    private stopKeepAlive() {
+      if (this._keepAliveInterval) {
+        clearInterval(this._keepAliveInterval);
+        this._keepAliveInterval = null;
+      }
+    }
   }
 
   /**
@@ -903,6 +935,25 @@ console.log("If you see this, content-script.js is executing!");
         dataSize: totalSize,
         hasRoot: !!captureData.root,
       });
+      // Emit completion diagnostics
+      emitInfo(
+        'content_script',
+        'CAPTURE_COMPLETED',
+        'Capture completed successfully',
+        {
+          rootChildren: captureData.root?.children?.length,
+          dataSize: totalSize,
+          hasAI: !!captureData.metadata?.aiModelsExecuted
+        }
+      );
+
+      // Send completion report to test harness
+      window.postMessage({
+        type: 'CAPTURE_COMPLETION_REPORT',
+        schema: captureData,
+        diagnostics: diagnostics.generateReport()
+      }, '*');
+
       safeRuntimeSendMessage({
         type: "CAPTURE_COMPLETE",
         data: captureData,
@@ -1013,6 +1064,20 @@ console.log("If you see this, content-script.js is executing!");
 
       // Notify test script if listening
       window.postMessage({ type: "CAPTURE_STARTED" }, "*");
+
+      // Emit diagnostics event
+      emitInfo(
+        'content_script',
+        'CAPTURE_STARTED',
+        'Capture workflow initiated',
+        {
+          url: window.location.href,
+          viewport: {
+            width: window.innerWidth,
+            height: window.innerHeight
+          }
+        }
+      );
 
       const allowNavigation = Boolean(message.allowNavigation);
 
@@ -1904,28 +1969,14 @@ console.log("If you see this, content-script.js is executing!");
             const failedUrls = imageFailures
               .map((f: any) => f.url)
               .slice(0, 10); // Limit to first 10
-            const errorMessage = `Unable to download ${
-              imageFailures.length
-            } image(s). Failed URLs: ${failedUrls.join(", ")}${
-              imageFailures.length > 10 ? "..." : ""
-            }`;
 
-            safeRuntimeSendMessage(
-              {
-                type: "CAPTURE_ERROR",
-                error: errorMessage,
-                stage: "extract",
-                errorCode: "ASSET_DOWNLOAD_FAILED",
-                details: {
-                  failedCount: imageFailures.length,
-                  failedUrls: imageFailures.map((f: any) => ({
-                    url: f.url,
-                    reason: f.reason,
-                  })),
-                  totalImages: Object.keys(schema?.assets?.images || {}).length,
-                },
-              },
-              () => void chrome.runtime.lastError
+            // CRITICAL FIX: Downgrade image failures to warning so capture proceeds
+            console.warn(
+              `⚠️ [ASSET_PARTIAL] Unable to download ${
+                imageFailures.length
+              } image(s). Failed URLs: ${failedUrls.join(", ")}${
+                imageFailures.length > 10 ? "..." : ""
+              }`
             );
           }
 
@@ -2178,6 +2229,36 @@ console.log("If you see this, content-script.js is executing!");
                   );
                 }
 
+                // Typography analysis
+                if (aiResults.typography) {
+                  schema.typography = aiResults.typography;
+                  const tokenCount = aiResults.typography.tokens
+                    ? Object.keys(aiResults.typography.tokens).length
+                    : 0;
+                  const hasTypeScale = !!aiResults.typography.typeScale;
+                  console.log(
+                    `✅ [AI] Typography: ${tokenCount} tokens, type scale: ${
+                      hasTypeScale ? "yes" : "no"
+                    }`
+                  );
+                } else {
+                  console.log(
+                    "ℹ️ [AI] No typography analysis results returned"
+                  );
+                }
+
+                // Spacing scale analysis
+                if (aiResults.spacingScale) {
+                  schema.spacingScale = aiResults.spacingScale;
+                  console.log(
+                    `✅ [AI] Spacing: ${
+                      aiResults.spacingScale.scale?.length || 0
+                    } values in scale`
+                  );
+                } else {
+                  console.log("ℹ️ [AI] No spacing scale results returned");
+                }
+
                 // Log any errors from AI analysis
                 if (
                   aiResults.errors &&
@@ -2203,6 +2284,8 @@ console.log("If you see this, content-script.js is executing!");
                   ocr: !!aiResults.ocr,
                   color: !!aiResults.colorPalette,
                   ml: !!aiResults.mlComponents,
+                  typography: !!aiResults.typography,
+                  spacing: !!aiResults.spacingScale,
                   timestamp: new Date().toISOString(),
                 };
 

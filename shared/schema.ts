@@ -948,9 +948,10 @@ export interface PageMetadata {
   captureOptions?: CaptureOptions;
   extractionSummary?: {
     scrollComplete: boolean;
-    tokensExtracted: boolean;
     totalElements: number;
     visibleElements: number;
+    tokensExtracted: boolean;
+
     enhancedComponentDetection?: boolean;
     componentDetectionMethod?: string;
     autoLayoutCandidates?: number;
@@ -965,6 +966,13 @@ export interface PageMetadata {
       circuitBreakerActivated: boolean;
     };
   };
+
+  // Reliability Tracking
+  fullCapture?: boolean;
+  partialReason?: string;
+  createdAt?: string;
+  captureId?: string;
+
   metrics?: {
     timings: {
       total: number;
@@ -1277,6 +1285,7 @@ export interface WebToFigmaSchema {
   assetOptimization?: AssetOptimizationReport;
   coordinateMetrics?: CoordinateMetrics;
   comprehensiveStates?: ComprehensiveStatesRegistry;
+  diagnostics?: ExtractionDiagnostics;
 
   // AI/ML Enhancement Results
   ocr?: OCRResult;
@@ -1492,4 +1501,13 @@ export interface ImportDiagnosticExport {
     pluginVersion: string;
     platform: string;
   };
+}
+export interface ExtractionDiagnostics {
+  userAgent: string;
+  timestamp: string;
+  extractionDurationMs: number;
+  totalNodes: number;
+  success: boolean;
+  earlyReturnReason?: string[];
+  logs?: string[];
 }

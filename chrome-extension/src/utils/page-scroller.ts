@@ -44,9 +44,27 @@ export class PageScroller {
           onProgress(Math.min(100, (i / Math.max(1, dynamicSteps)) * 100));
         }
 
-        // Wait for content to load and settle using advanced MutationObserver logic
-        // CRITICAL FIX: Use "Smart Wait" that detects actual DOM activity
-        await this.waitForDOMStability(500, 2000);
+        // Check for height changes BEFORE waiting
+        const heightBeforeWait = Math.max(
+          document.body.scrollHeight,
+          document.documentElement.scrollHeight
+        );
+
+        // ADAPTIVE WAIT STRATEGY:
+        // 1. If we are near the bottom (< 800px), we might be triggering infinite scroll -> WAIT LONGER
+        // 2. If we are in the middle, we just need to trigger lazy images -> WAIT SHORTER
+        const distToBottom = currentHeight - (scrollTo + viewportHeight);
+        const isNearBottom = distToBottom < 800;
+
+        if (isNearBottom) {
+          // Near bottom: wait for potential infinite scroll content
+          // 400ms settle time, 2000ms max wait
+          await this.waitForDOMStability(400, 2000);
+        } else {
+          // Mid-page: fast path for lazy loaded images
+          // 100ms settle time, 600ms max wait
+          await this.waitForDOMStability(100, 600);
+        }
 
         // Check for height stability to prevent infinite scroll
         const newHeight = Math.max(

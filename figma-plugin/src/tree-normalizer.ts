@@ -6,6 +6,11 @@ export interface TreeNormalizationResult {
   renamedNodes: number;
   maxDepthBefore: number;
   maxDepthAfter: number;
+  // NEW: Metrics to verify tree-normalizer fix effectiveness
+  containersPreservedByLayout: number; // Nodes kept due to autoLayout/padding/sizing
+  totalNodesProcessed: number;
+  nodesWithAutoLayout: number;
+  nodesWithPadding: number;
 }
 
 const SEMANTIC_TAG_NAMES: Record<string, string> = {
@@ -60,8 +65,7 @@ function hasVisibleStrokes(node: AnyNode): boolean {
     if (thickness <= 0) continue;
     const paintOpacity =
       typeof s?.opacity === "number" ? clamp01(s.opacity) : 1;
-    const alpha =
-      typeof s?.color?.a === "number" ? clamp01(s.color.a) : 1;
+    const alpha = typeof s?.color?.a === "number" ? clamp01(s.color.a) : 1;
     if (paintOpacity * alpha > 0.001) return true;
   }
   return false;
@@ -80,7 +84,8 @@ function isClippingWrapper(node: AnyNode): boolean {
   const overflowH = node?.overflow?.horizontal;
   const overflowV = node?.overflow?.vertical;
   const overflowClips =
-    (overflowH && overflowH !== "visible") || (overflowV && overflowV !== "visible");
+    (overflowH && overflowH !== "visible") ||
+    (overflowV && overflowV !== "visible");
   return (
     overflowClips ||
     !!node?.clipPath ||
@@ -99,7 +104,8 @@ function hasTransformOrFilters(node: AnyNode): boolean {
 }
 
 function isMeaningfullyIdentified(node: AnyNode): boolean {
-  const aria = typeof node?.ariaLabel === "string" && node.ariaLabel.trim().length > 0;
+  const aria =
+    typeof node?.ariaLabel === "string" && node.ariaLabel.trim().length > 0;
   const cssId = typeof node?.cssId === "string" && node.cssId.trim().length > 0;
   const dataAttrs =
     node?.dataAttributes && typeof node.dataAttributes === "object"
@@ -107,7 +113,8 @@ function isMeaningfullyIdentified(node: AnyNode): boolean {
       : false;
   const interactions =
     Array.isArray(node?.interactions) && node.interactions.length > 0;
-  const componentish = !!node?.isComponent || !!node?.componentId || !!node?.componentKey;
+  const componentish =
+    !!node?.isComponent || !!node?.componentId || !!node?.componentKey;
 
   return aria || cssId || dataAttrs || interactions || componentish;
 }
@@ -117,13 +124,73 @@ function isVisuallySignificant(node: AnyNode): boolean {
   if (node.type === "TEXT") return true;
   if (node.type === "IMAGE") return true;
   if (node.type === "VECTOR") return true;
-  if (typeof node?.svgContent === "string" && node.svgContent.trim()) return true;
+  if (typeof node?.svgContent === "string" && node.svgContent.trim())
+    return true;
   if (hasVisibleFills(node)) return true;
   if (hasVisibleStrokes(node)) return true;
   if (hasVisibleEffects(node)) return true;
   if (isOpacityWrapper(node)) return true;
   if (isClippingWrapper(node)) return true;
   if (hasTransformOrFilters(node)) return true;
+
+  // CRITICAL FIX: Preserve layout containers (flexbox/grid)
+  // These are structurally important even without visual fills
+  if (node?.autoLayout) return true;
+  if (node?.layoutMode && node.layoutMode !== "NONE") return true;
+
+  // Preserve containers with padding/margins (they affect child positioning)
+  const layout = node?.layout;
+  if (layout) {
+    const hasPadding =
+      (layout.paddingTop && layout.paddingTop > 0) ||
+      (layout.paddingBottom && layout.paddingBottom > 0) ||
+      (layout.paddingLeft && layout.paddingLeft > 0) ||
+      (layout.paddingRight && layout.paddingRight > 0);
+    if (hasPadding) return true;
+
+    // Preserve containers with explicit sizing constraints
+    if (layout.minWidth && layout.minWidth > 0) return true;
+    if (layout.minHeight && layout.minHeight > 0) return true;
+    if (layout.maxWidth && layout.maxWidth > 0) return true;
+    if (layout.maxHeight && layout.maxHeight > 0) return true;
+  }
+
+  // Preserve containers with item spacing (gap)
+  if (typeof node?.itemSpacing === "number" && node.itemSpacing > 0)
+    return true;
+
+  return false;
+}
+
+/**
+ * Returns true if a node would be removed by the old logic but is preserved
+ * by the layout container fix (autoLayout, padding, sizing constraints)
+ */
+function isPreservedByLayoutCheck(node: AnyNode): boolean {
+  if (!node) return false;
+
+  // Check if node has layout-preserving properties
+  if (node?.autoLayout) return true;
+  if (node?.layoutMode && node.layoutMode !== "NONE") return true;
+
+  const layout = node?.layout;
+  if (layout) {
+    const hasPadding =
+      (layout.paddingTop && layout.paddingTop > 0) ||
+      (layout.paddingBottom && layout.paddingBottom > 0) ||
+      (layout.paddingLeft && layout.paddingLeft > 0) ||
+      (layout.paddingRight && layout.paddingRight > 0);
+    if (hasPadding) return true;
+
+    if (layout.minWidth && layout.minWidth > 0) return true;
+    if (layout.minHeight && layout.minHeight > 0) return true;
+    if (layout.maxWidth && layout.maxWidth > 0) return true;
+    if (layout.maxHeight && layout.maxHeight > 0) return true;
+  }
+
+  if (typeof node?.itemSpacing === "number" && node.itemSpacing > 0)
+    return true;
+
   return false;
 }
 
@@ -150,7 +217,8 @@ function looksGenericName(name: any): boolean {
 
 function deriveProfessionalName(node: AnyNode): string | null {
   if (!node) return null;
-  const tag = typeof node.htmlTag === "string" ? node.htmlTag.toLowerCase() : "";
+  const tag =
+    typeof node.htmlTag === "string" ? node.htmlTag.toLowerCase() : "";
 
   if (tag && SEMANTIC_TAG_NAMES[tag]) {
     return SEMANTIC_TAG_NAMES[tag];
@@ -159,7 +227,10 @@ function deriveProfessionalName(node: AnyNode): string | null {
   const aria = typeof node.ariaLabel === "string" ? node.ariaLabel.trim() : "";
   if (aria) return aria;
 
-  const attrs = node?.attributes && typeof node.attributes === "object" ? node.attributes : null;
+  const attrs =
+    node?.attributes && typeof node.attributes === "object"
+      ? node.attributes
+      : null;
   const alt = typeof attrs?.alt === "string" ? attrs.alt.trim() : "";
   if (node.type === "IMAGE" && alt) return `Image: ${alt}`;
 
@@ -208,6 +279,23 @@ function normalizeNode(
 ): AnyNode[] {
   if (!node) return [];
 
+  // Track total nodes processed
+  result.totalNodesProcessed++;
+
+  // Track layout-preserving properties
+  if (node?.autoLayout || (node?.layoutMode && node.layoutMode !== "NONE")) {
+    result.nodesWithAutoLayout++;
+  }
+  const layout = node?.layout;
+  if (layout) {
+    const hasPadding =
+      (layout.paddingTop && layout.paddingTop > 0) ||
+      (layout.paddingBottom && layout.paddingBottom > 0) ||
+      (layout.paddingLeft && layout.paddingLeft > 0) ||
+      (layout.paddingRight && layout.paddingRight > 0);
+    if (hasPadding) result.nodesWithPadding++;
+  }
+
   const children = Array.isArray(node.children) ? node.children : [];
   const normalizedChildren: AnyNode[] = [];
   for (const child of children) {
@@ -236,7 +324,8 @@ function normalizeNode(
     }
   }
 
-  const tag = typeof node.htmlTag === "string" ? node.htmlTag.toLowerCase() : "";
+  const tag =
+    typeof node.htmlTag === "string" ? node.htmlTag.toLowerCase() : "";
   const hasPseudo =
     !!node?.pseudoElements?.before || !!node?.pseudoElements?.after;
 
@@ -249,6 +338,9 @@ function normalizeNode(
     !isMeaningfullyIdentified(node) &&
     !isVisuallySignificant(node)
   ) {
+    console.log(
+      `[TREE_NORM] Removing empty node: ${node.name || node.id} (${tag})`
+    );
     result.removedNodes++;
     return [];
   }
@@ -266,6 +358,11 @@ function normalizeNode(
     const onlyChild = node.children[0];
     // Child will be re-parented; any relativeX/Y computed against this wrapper is now wrong.
     clearRelativeLayout(onlyChild);
+    console.log(
+      `[TREE_NORM] Collapsing wrapper: ${node.name || node.id} (${tag}) -> ${
+        onlyChild.name || onlyChild.id
+      }`
+    );
     result.collapsedWrappers++;
     result.removedNodes++;
     return [onlyChild];
@@ -284,6 +381,10 @@ export function normalizeSchemaTreeForFigma(
     renamedNodes: 0,
     maxDepthBefore: maxDepth(root, 1),
     maxDepthAfter: 1,
+    containersPreservedByLayout: 0,
+    totalNodesProcessed: 0,
+    nodesWithAutoLayout: 0,
+    nodesWithPadding: 0,
   };
 
   if (!root) {
@@ -295,5 +396,27 @@ export function normalizeSchemaTreeForFigma(
   schema.root = normalized.length === 1 ? normalized[0] : normalized[0] || root;
 
   initial.maxDepthAfter = maxDepth(schema.root, 1);
+
+  // Log comprehensive metrics for verification
+  console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
+  console.log("[TREE_NORM] Normalization Complete - Metrics Summary:");
+  console.log(`  📊 Total nodes processed: ${initial.totalNodesProcessed}`);
+  console.log(`  ❌ Nodes removed: ${initial.removedNodes}`);
+  console.log(`  📦 Wrappers collapsed: ${initial.collapsedWrappers}`);
+  console.log(`  📝 Nodes renamed: ${initial.renamedNodes}`);
+  console.log(`  📐 Nodes with autoLayout: ${initial.nodesWithAutoLayout}`);
+  console.log(`  📏 Nodes with padding: ${initial.nodesWithPadding}`);
+  console.log(
+    `  🌳 Max depth: ${initial.maxDepthBefore} → ${initial.maxDepthAfter}`
+  );
+  console.log(
+    `  ✅ Retention rate: ${(
+      ((initial.totalNodesProcessed - initial.removedNodes) /
+        Math.max(1, initial.totalNodesProcessed)) *
+      100
+    ).toFixed(1)}%`
+  );
+  console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
+
   return initial;
 }

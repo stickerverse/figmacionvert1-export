@@ -663,6 +663,14 @@ async function handleImportRequest(
       enableProgressiveLoading: false,
       applyAutoLayout: resolvedOptions.applyAutoLayout,
       useHierarchyInference: false, // CRITICAL FIX: Disable hierarchy inference - it collapses 398 nodes to 1
+
+      // Semantic Tree Optimization (NEW)
+      enableSemanticTreeOptimization: true,
+      semanticNaming: true, // Apply semantic names
+      detectComponents: true, // Find repeating patterns
+      groupByRole: false, // Don't reorganize by role (preserves DOM structure)
+      addVisualMarkers: true, // Add emoji prefixes
+      minComponentInstances: 3, // Minimum instances for component creation
     };
 
     // ENHANCED PRE-IMPORT VALIDATION - Added to debug blank white frames issue
@@ -1627,6 +1635,14 @@ async function handleEnhancedImport(
       enableBatchProcessing: true,
       verifyPositions: true,
       useHierarchyInference: false, // CRITICAL FIX: Disable hierarchy inference - it collapses nodes incorrectly
+
+      // Semantic Tree Optimization (NEW)
+      enableSemanticTreeOptimization: true,
+      semanticNaming: true,
+      detectComponents: true,
+      groupByRole: false,
+      addVisualMarkers: true,
+      minComponentInstances: 3,
     };
 
     const importer = new EnhancedFigmaImporter(data, enhancedOptions);

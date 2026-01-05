@@ -566,6 +566,13 @@ let captureMode: "send" | "download" = "send";
 // The logic is now handled directly in the message handler or via content script flow
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  // CRITICAL: Handle PING messages to keep the Service Worker alive during long captures
+  // Content scripts send PING every 20s to prevent SW from going idle
+  if (message.type === "PING") {
+    sendResponse({ pong: true, timestamp: Date.now() });
+    return false; // Synchronous response
+  }
+
   // Handle popup requesting current capture state
   if (message.type === "GET_CAPTURE_STATE") {
     console.log("[STATE] Popup requested capture state");
@@ -732,6 +739,53 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     chrome.runtime.sendMessage(message, () => void chrome.runtime.lastError);
     sendResponse?.({ ok: true });
     return false;
+  }
+
+  if (message.type === "FETCH_ASSET") {
+    (async () => {
+      try {
+        const { url } = message;
+        if (!url) throw new Error("No URL provided");
+
+        // Log for debugging
+        if (url.includes("youtube") || url.includes("ytimg")) {
+          console.log(`[FETCH_ASSET] Fetching YouTube asset: ${url}`);
+        }
+
+        const response = await fetch(url);
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+        }
+
+        const blob = await response.blob();
+        const mimeType = blob.type;
+        const buffer = await blob.arrayBuffer();
+
+        // Manual base64 conversion to avoid FileReader dependencies in Service Worker
+        // (Use chunks to avoid stack overflow with String.fromCharCode(...spread))
+        let binary = "";
+        const bytes = new Uint8Array(buffer);
+        const len = bytes.byteLength;
+        const chunkSize = 8192;
+
+        for (let i = 0; i < len; i += chunkSize) {
+          const chunk = bytes.subarray(i, Math.min(i + chunkSize, len));
+          binary += String.fromCharCode.apply(null, chunk as any);
+        }
+
+        const base64 = btoa(binary);
+        const dataUrl = `data:${mimeType};base64,${base64}`;
+
+        sendResponse({ ok: true, data: dataUrl, mimeType });
+      } catch (error) {
+        console.warn(`[FETCH_ASSET] Failed for ${message.url}:`, error);
+        sendResponse({
+          ok: false,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    })();
+    return true; // async response
   }
 
   if (message.type === "START_CAPTURE") {
@@ -1818,14 +1872,14 @@ function normalizeSchemaAndScreenshot(payload: any): {
   if ("schema" in payload && payload.schema) {
     let schema = payload.schema;
     const screenshot = payload.screenshot || schema?.screenshot;
-    
+
     // CRITICAL FIX: Ensure schema has 'root' property (migrate from 'tree' if needed)
     if (schema.tree && !schema.root) {
       console.log("[NORMALIZE] Migrating 'tree' to 'root' in schema");
       schema.root = schema.tree;
       delete schema.tree;
     }
-    
+
     return { schema, screenshot };
   }
 
@@ -1844,14 +1898,16 @@ function normalizeSchemaAndScreenshot(payload: any): {
 
     let schema = primary?.data || payload;
     const screenshot = primary?.previewWithOverlay || schema?.screenshot;
-    
+
     // CRITICAL FIX: Ensure schema has 'root' property (migrate from 'tree' if needed)
     if (schema.tree && !schema.root) {
-      console.log("[NORMALIZE] Migrating 'tree' to 'root' in multi-viewport schema");
+      console.log(
+        "[NORMALIZE] Migrating 'tree' to 'root' in multi-viewport schema"
+      );
       schema.root = schema.tree;
       delete schema.tree;
     }
-    
+
     return { schema, screenshot };
   }
 
@@ -1859,14 +1915,14 @@ function normalizeSchemaAndScreenshot(payload: any): {
   if (payload.root || payload.tree || payload.assets || payload.metadata) {
     let schema = payload;
     const screenshot = schema.screenshot;
-    
+
     // CRITICAL FIX: Ensure schema has 'root' property (migrate from 'tree' if needed)
     if (schema.tree && !schema.root) {
       console.log("[NORMALIZE] Migrating 'tree' to 'root' in direct schema");
       schema.root = schema.tree;
       delete schema.tree;
     }
-    
+
     return { schema, screenshot };
   }
 
@@ -2056,10 +2112,12 @@ async function postToHandoffServer(payload: any): Promise<void> {
       schema.root = schema.tree;
       delete schema.tree;
     }
-    
+
     // Validate schema has root before sending
     if (!schema.root && !schema.tree) {
-      console.error("[POST] ❌ Schema missing both 'root' and 'tree' properties!");
+      console.error(
+        "[POST] ❌ Schema missing both 'root' and 'tree' properties!"
+      );
       console.error("[POST] Schema keys:", Object.keys(schema));
       throw new Error("Schema must have either 'root' or 'tree' property");
     }

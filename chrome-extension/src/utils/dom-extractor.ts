@@ -15,6 +15,14 @@
 import { createTrustedHTML } from "./trusted-types";
 import { ElementNode, WebToFigmaSchema } from "../types/schema";
 import { extractGridLayoutData } from "./grid-layout-converter";
+import {
+  diagnostics,
+  emitFatal,
+  emitError,
+  emitWarn,
+  emitInfo,
+} from "./diagnostics-bus";
+import { captureElementScreenshot } from "./element-screenshot";
 // ============================================================================
 // VALIDATION UTILITIES
 // ============================================================================
@@ -387,7 +395,7 @@ export class DOMExtractor {
 
   // PERFORMANCE CONFIGURATION - Emergency circuit breakers for timeouts
   private performanceConfig = {
-    maxNodesPerCapture: 30000, // Hard cap to avoid infinite DOMs (Site/Amazon)
+    maxNodesPerCapture: 75000, // Increased cap for YouTube/infinite feeds
     maxChildrenForValidation: 10, // Skip Auto Layout validation for containers with >10 children
     validationTimeoutMs: 100, // Max 100ms per validation
     yieldIntervalMs: 50, // Yield to event loop every 50ms
@@ -419,6 +427,7 @@ export class DOMExtractor {
     skippedZeroSize: 0,
     skippedText: 0,
     skippedNonElement: 0,
+    skippedPhantomContainer: 0,
     maxDepthReached: 0,
   };
   private errorTracker = new ErrorTracker();
@@ -432,7 +441,7 @@ export class DOMExtractor {
     string,
     { r: number; g: number; b: number; a: number } | null
   >();
-  private siteElementCache = new WeakMap<Element, boolean>();
+
   private activeImageFetches = 0;
   private imageFetchQueue: Array<() => void> = [];
   private imageDownloadFailures: Array<{
@@ -660,6 +669,32 @@ export class DOMExtractor {
   // ============================================================================
 
   async extractPageToSchema(): Promise<WebToFigmaSchema> {
+    const extractionPromise = this.extractPageToSchemaInternal();
+
+    // Safety Net: Ensure we never hang indefinitely
+    // Note: MAX_EXTRACTION_TIME is 180s. We add a small buffer here or use it directly.
+    const timeoutPromise = new Promise<WebToFigmaSchema>((resolve) => {
+      setTimeout(() => {
+        resolve(this.returnPartialSchema("TIMEOUT_HARD_LIMIT_EXCEEDED"));
+      }, this.MAX_EXTRACTION_TIME + 2000); // 2s buffer over internal check
+    });
+
+    try {
+      return await Promise.race([extractionPromise, timeoutPromise]);
+    } catch (e) {
+      // Fallback for any uncaught errors in the extraction stack
+      const msg = e instanceof Error ? e.message : String(e);
+      this.errorTracker.recordError(
+        "extractPageToSchema",
+        msg,
+        undefined,
+        "critical"
+      );
+      return this.returnPartialSchema(`CRITICAL_FAILURE: ${msg}`);
+    }
+  }
+
+  private async extractPageToSchemaInternal(): Promise<WebToFigmaSchema> {
     this.extractionStartTime = Date.now();
     this.lastYieldTime = Date.now();
     this.computedStyleCache.clear();
@@ -723,21 +758,6 @@ export class DOMExtractor {
       // Still proceed with extraction but don't set up blocking again
     }
 
-    // CRITICAL FIX: Disable scroll restoration for Site before extraction starts
-    // This prevents Site from restoring scroll position during extraction
-    try {
-      if (false || false) {
-        if ("scrollRestoration" in history) {
-          (history as any).scrollRestoration = "manual";
-          console.log(
-            "🔧 [SITE] Disabled scroll restoration at extraction start"
-          );
-        }
-      }
-    } catch (e) {
-      // Ignore errors when disabling scroll restoration
-    }
-
     const originalUrl = window.location.href;
     const originalPath = window.location.pathname;
     const originalSearch = window.location.search;
@@ -766,29 +786,8 @@ export class DOMExtractor {
           try {
             const newUrl = new URL(url, window.location.href).href;
             // ENHANCED: Block if URL is different OR if it's a different video ID
-            // Check for Site video ID changes specifically
-            const originalPath = new URL(originalUrl).pathname;
-            const newPath = new URL(newUrl, originalUrl).pathname;
-
-            const isDifferentVideo =
-              newUrl !== originalUrl ||
-              (newUrl.includes("/watch?v=") &&
-                originalUrl.includes("/watch?v=") &&
-                newUrl.match(/[?&]v=([^&\s#]+)/)?.[1] !==
-                  originalUrl.match(/[?&]v=([^&\s#]+)/)?.[1]);
-
-            // Also check for channel page navigation
-            const isChannelNavigation =
-              (extractor.isSiteChannelPage(originalPath) &&
-                !extractor.isSiteChannelPage(newPath)) ||
-              (!extractor.isSiteChannelPage(originalPath) &&
-                extractor.isSiteChannelPage(newPath)) ||
-              (extractor.isSiteChannelPage(originalPath) &&
-                extractor.isSiteChannelPage(newPath) &&
-                extractor.extractSiteChannelId(originalPath) !==
-                  extractor.extractSiteChannelId(newPath));
-
-            const isDifferentPage = isDifferentVideo || isChannelNavigation;
+            // Generic: Check if URL changed
+            const isDifferentPage = newUrl !== originalUrl;
 
             if (isDifferentPage) {
               console.warn(
@@ -1120,22 +1119,11 @@ export class DOMExtractor {
             const currentUrlObj = new URL(window.location.href);
             const targetUrlObj = new URL(href, window.location.href);
 
-            // Check if it's a different page (different origin, path, or video ID for Site)
-            const isDifferentPage =
-              targetUrlObj.origin !== currentUrlObj.origin ||
-              targetUrlObj.pathname !== currentUrlObj.pathname ||
-              (targetUrlObj.hostname.includes("site.com") &&
-                currentUrlObj.hostname.includes("site.com") &&
-                targetUrlObj.searchParams.get("v") !==
-                  currentUrlObj.searchParams.get("v"));
+            // Generic: Check if it's a different page (different origin or path)
+            const isDifferentPage = targetUrlObj.href !== currentUrlObj.href;
 
-            // CRITICAL: Also check for video ID changes using regex (more reliable)
-            const currentVideoId = originalUrl.match(/[?&]v=([^&\s#]+)/)?.[1];
-            const targetVideoId = href.match(/[?&]v=([^&\s#]+)/)?.[1];
-            const isDifferentVideo =
-              currentVideoId &&
-              targetVideoId &&
-              currentVideoId !== targetVideoId;
+            // Removed site-specific video ID checks in favor of strict URL equality
+            const isDifferentVideo = false;
 
             // Block if it's a different page or video (not just hash/anchor)
             if (
@@ -1245,7 +1233,7 @@ export class DOMExtractor {
     ): Window | null {
       if (navigationBlocked && url) {
         const urlStr = typeof url === "string" ? url : url.toString();
-        if (urlStr.includes("site.com") || urlStr.includes("youtu.be")) {
+        if (urlStr) {
           console.warn(
             `🚫 [NAVIGATION BLOCK] Blocked window.open to: ${urlStr}`
           );
@@ -1271,41 +1259,9 @@ export class DOMExtractor {
             if (navigationBlocked) {
               const newUrl = typeof value === "string" ? value : value.href;
               if (newUrl && newUrl !== originalUrl) {
-                // ENHANCED: Check if it's a different Site video (more comprehensive)
-                const originalVideoId =
-                  originalUrl.match(/[?&]v=([^&\s#]+)/)?.[1];
-                const newVideoId = newUrl.match(/[?&]v=([^&\s#]+)/)?.[1];
-                const isDifferentVideo =
-                  newUrl.includes("site.com") &&
-                  originalVideoId &&
-                  newVideoId &&
-                  originalVideoId !== newVideoId;
+                const isDifferentPage = newUrl !== originalUrl;
 
-                // Also check if URL path changed (different video page or channel)
-                const originalPathObj = new URL(originalUrl);
-                const newPathObj = new URL(newUrl, originalUrl);
-                const originalPath = originalPathObj.pathname;
-                const newPath = newPathObj.pathname;
-
-                const isDifferentPath =
-                  originalPath !== newPath &&
-                  (newPath.includes("/watch") ||
-                    newPath.includes("/shorts") ||
-                    extractor.isSiteChannelPage(newPath) ||
-                    extractor.isSiteChannelPage(originalPath));
-
-                // Check for channel changes
-                const isChannelChange =
-                  (extractor.isSiteChannelPage(originalPath) &&
-                    !extractor.isSiteChannelPage(newPath)) ||
-                  (!extractor.isSiteChannelPage(originalPath) &&
-                    extractor.isSiteChannelPage(newPath)) ||
-                  (extractor.isSiteChannelPage(originalPath) &&
-                    extractor.isSiteChannelPage(newPath) &&
-                    extractor.extractSiteChannelId(originalPath) !==
-                      extractor.extractSiteChannelId(newPath));
-
-                if (isDifferentVideo || isDifferentPath || isChannelChange) {
+                if (isDifferentPage) {
                   console.warn(
                     `🚫 [NAVIGATION BLOCK] Blocked location.href assignment to: ${newUrl}`
                   );
@@ -1355,11 +1311,7 @@ export class DOMExtractor {
         window.location.assign = function (url: string | URL) {
           if (navigationBlocked) {
             const urlStr = typeof url === "string" ? url : url.href;
-            if (
-              urlStr &&
-              urlStr !== originalUrl &&
-              urlStr.includes("site.com")
-            ) {
+            if (urlStr && urlStr !== originalUrl && urlStr) {
               console.warn(
                 `🚫 [NAVIGATION BLOCK] Blocked location.assign to: ${urlStr}`
               );
@@ -1380,11 +1332,7 @@ export class DOMExtractor {
         window.location.replace = function (url: string | URL) {
           if (navigationBlocked) {
             const urlStr = typeof url === "string" ? url : url.href;
-            if (
-              urlStr &&
-              urlStr !== originalUrl &&
-              urlStr.includes("site.com")
-            ) {
+            if (urlStr && urlStr !== originalUrl && urlStr) {
               console.warn(
                 `🚫 [NAVIGATION BLOCK] Blocked location.replace to: ${urlStr}`
               );
@@ -1740,11 +1688,105 @@ export class DOMExtractor {
           }
         }
         schema.root = rootNode;
+
+        // ZERO-NODE GUARD: Check if root has zero children
+        const childCount = rootNode.children?.length || 0;
+        if (childCount === 0) {
+          console.error(
+            "❌ [CAPTURE_EMPTY_TREE] Root extracted but has 0 children"
+          );
+          console.error("📊 [DIAGNOSTICS]", {
+            nodesVisited: this.performanceTracker.nodesProcessed,
+            nodesExtracted: this.nodeId,
+            skippedPhantomContainer: this.diagnostics.skippedPhantomContainer,
+            skippedHidden: this.diagnostics.skippedHidden,
+            skippedZeroSize: this.diagnostics.skippedZeroSize,
+            skippedTag: this.diagnostics.skippedTag,
+            skippedNonElement: this.diagnostics.skippedNonElement,
+            rootTag: rootNode.htmlTag,
+            rootId: rootNode.id || "(none)",
+            rootClasses: rootNode.cssClasses?.join(" ") || "(none)",
+          });
+          console.error("🔍 [TOP_SKIP_REASONS]:", {
+            phantomContainer: this.diagnostics.skippedPhantomContainer,
+            hidden: this.diagnostics.skippedHidden,
+            zeroSize: this.diagnostics.skippedZeroSize,
+            tag: this.diagnostics.skippedTag,
+            nonElement: this.diagnostics.skippedNonElement,
+          });
+
+          // Store diagnostics in metadata for Figma plugin
+          (schema.metadata as any).captureError = {
+            code: "CAPTURE_EMPTY_TREE",
+            message: "Root node extracted but contains zero children",
+            diagnostics: {
+              nodesVisited: this.performanceTracker.nodesProcessed,
+              nodesExtracted: this.nodeId,
+              skipReasons: {
+                phantomContainer: this.diagnostics.skippedPhantomContainer,
+                hidden: this.diagnostics.skippedHidden,
+                zeroSize: this.diagnostics.skippedZeroSize,
+                tag: this.diagnostics.skippedTag,
+                nonElement: this.diagnostics.skippedNonElement,
+              },
+              rootInfo: {
+                tag: rootNode.htmlTag,
+                id: rootNode.id || null,
+                classes: rootNode.cssClasses || null,
+              },
+            },
+          };
+
+          // Emit diagnostics event for test harness
+          emitFatal(
+            "extractor",
+            "CAPTURE_EMPTY_TREE",
+            "Root node extracted but contains zero children",
+            {
+              nodesVisited: this.performanceTracker.nodesProcessed,
+              nodesExtracted: this.nodeId,
+              skipReasons: {
+                phantomContainer: this.diagnostics.skippedPhantomContainer,
+                hidden: this.diagnostics.skippedHidden,
+                zeroSize: this.diagnostics.skippedZeroSize,
+              },
+            }
+          );
+
+          throw new Error(
+            "CAPTURE_EMPTY_TREE: Root extracted but contains zero children. Check diagnostics for skip reasons."
+          );
+        }
       } else {
         // Do NOT create fallback - if root extraction fails, the capture should fail
         console.error(
           "❌ [EXTRACT] Root node extraction returned null - document.documentElement extraction failed"
         );
+        console.error("📊 [DIAGNOSTICS]", {
+          nodesVisited: this.performanceTracker.nodesProcessed,
+          skippedPhantomContainer: this.diagnostics.skippedPhantomContainer,
+          skippedHidden: this.diagnostics.skippedHidden,
+          skippedZeroSize: this.diagnostics.skippedZeroSize,
+          skippedTag: this.diagnostics.skippedTag,
+          skippedNonElement: this.diagnostics.skippedNonElement,
+        });
+
+        // Store diagnostics in metadata
+        (schema.metadata as any).captureError = {
+          code: "ROOT_EXTRACTION_FAILED",
+          message: "document.documentElement returned null during extraction",
+          diagnostics: {
+            nodesVisited: this.performanceTracker.nodesProcessed,
+            skipReasons: {
+              phantomContainer: this.diagnostics.skippedPhantomContainer,
+              hidden: this.diagnostics.skippedHidden,
+              zeroSize: this.diagnostics.skippedZeroSize,
+              tag: this.diagnostics.skippedTag,
+              nonElement: this.diagnostics.skippedNonElement,
+            },
+          },
+        };
+
         throw new Error(
           "Failed to extract page content - document.documentElement returned null"
         );
@@ -2065,7 +2107,7 @@ export class DOMExtractor {
 
     // PHANTOM CONTAINER CHECK: Skip known utility containers that obscure content
     if (this.shouldIgnorePhantomContainer(element)) {
-      this.diagnostics.skippedHidden++;
+      this.diagnostics.skippedPhantomContainer++;
       return null;
     }
 
@@ -2159,12 +2201,6 @@ export class DOMExtractor {
     // ENHANCED: Zero-size check with exceptions for Site elements
     // Site video players and comments might be off-screen but still important
     const elementTagName = element.tagName.toLowerCase();
-    const isSiteImportant =
-      this.isSiteElement(element) ||
-      elementTagName.startsWith("x-site-element") ||
-      element.id === "movie_player" ||
-      element.id === "player-container" ||
-      element.id === "comments";
 
     // Zero-size check with exceptions
     if (rect.width === 0 && rect.height === 0 && element.tagName !== "BODY") {
@@ -2186,36 +2222,9 @@ export class DOMExtractor {
         element.tagName === "CANVAS" ||
         element.tagName === "INPUT";
 
-      if (
-        !hasContent &&
-        !hasMeaningfulStyles &&
-        !isSiteImportant &&
-        !isGraphic
-      ) {
+      if (!hasContent && !hasMeaningfulStyles && !isGraphic) {
         this.diagnostics.skippedZeroSize++;
         return null;
-      }
-
-      // For Site important elements, try to get dimensions from computed styles
-      if (isSiteImportant && (rect.width === 0 || rect.height === 0)) {
-        const styleWidth = computed.width;
-        const styleHeight = computed.height;
-        if (styleWidth && styleWidth !== "auto" && !styleWidth.includes("%")) {
-          const width = ExtractionValidation.safeParseFloat(styleWidth, 0);
-          if (width > 0 && rect.width === 0) {
-            (rect as any).width = width;
-          }
-        }
-        if (
-          styleHeight &&
-          styleHeight !== "auto" &&
-          !styleHeight.includes("%")
-        ) {
-          const height = ExtractionValidation.safeParseFloat(styleHeight, 0);
-          if (height > 0 && rect.height === 0) {
-            (rect as any).height = height;
-          }
-        }
       }
     }
 
@@ -2648,88 +2657,6 @@ export class DOMExtractor {
     // Extract styles
     await this.extractStylesSafe(computed, element, node);
 
-    // ENHANCED: For Site video player containers, ensure thumbnail is applied
-    // This handles cases where the player is a custom web component
-    // Check multiple ways to identify the main video player
-    const isMainPlayer =
-      this.isSiteElement(element) &&
-      (tagName.includes("player") ||
-        tagName.startsWith("x-site-element") ||
-        tagName.startsWith("x-site-element") ||
-        element.id === "movie_player" ||
-        element.id === "player-container" ||
-        element.classList.contains("x-site-element") ||
-        (element as HTMLElement).querySelector?.("#movie_player"));
-
-    if (isMainPlayer) {
-      // Try to extract video ID and apply thumbnail if not already done
-      const pageUrl = window.location.href;
-      const urlMatch = pageUrl.match(/[?&]v=([^&\s#]+)/);
-      if (urlMatch && urlMatch[1]) {
-        const videoId = urlMatch[1];
-
-        // Only apply if fills are empty or don't have a thumbnail
-        const hasThumbnail = node.fills?.some(
-          (f: any) => f.type === "IMAGE" && f.url?.includes("site.com/vi")
-        );
-
-        if (!hasThumbnail) {
-          const thumbnailOptions = [
-            `https://img.site.com/vi/${videoId}/maxresdefault.jpg`,
-            `https://img.site.com/vi/${videoId}/hqdefault.jpg`,
-            `https://img.site.com/vi/${videoId}/mqdefault.jpg`,
-            `https://img.site.com/vi/${videoId}/sddefault.jpg`,
-          ];
-
-          for (const thumbnailUrl of thumbnailOptions) {
-            try {
-              await this.captureImageSafe(thumbnailUrl);
-              const key = this.hashString(thumbnailUrl);
-              const asset = this.assets.images.get(thumbnailUrl);
-              if (asset) {
-                if (!node.fills) node.fills = [];
-                // ENHANCED: Append thumbnail to existing fills (preserve background colors)
-                // The thumbnail should be on top, but background colors should remain visible
-                // Note: In Figma, fills render bottom-to-top, so pushing adds to the top layer
-                const thumbnailFill = {
-                  type: "IMAGE",
-                  imageHash: key,
-                  scaleMode: "FILL",
-                  visible: true,
-                  url: thumbnailUrl,
-                  priority: "high",
-                };
-                // Append thumbnail to fills array (it will be rendered on top)
-                node.fills.push(thumbnailFill);
-                node.imageHash = key;
-                console.log(
-                  `✅ [SITE] Applied thumbnail to player container for video ${videoId}`
-                );
-                break; // Success, stop trying
-              }
-            } catch {
-              continue;
-            }
-          }
-        }
-      }
-    }
-
-    await this.extractSpecialPropertiesSafe(element, node, computed);
-
-    // ENHANCED: Add Site-specific metadata for better rendering
-    if (this.isSiteElement(element)) {
-      node.isSiteElement = true;
-      // Store additional context for Site elements
-      if (!node.metadata) node.metadata = {};
-      node.metadata.siteContext = {
-        className: this.getClassNameSafe(element),
-        id: element.id || "",
-        role: element.getAttribute("role") || "",
-        tagName: element.tagName.toLowerCase(),
-      };
-    }
-
     // ENHANCED: For iframes (especially Site), create a better visual representation
     if (tagName === "iframe") {
       const iframe = element as HTMLIFrameElement;
@@ -2738,7 +2665,7 @@ export class DOMExtractor {
       // Try to capture iframe content as screenshot if possible
       // For Site, we already handle thumbnails in handleEmbedElement
       // For other iframes, add visual placeholder
-      if (!iframeSrc.includes("site.com") && !iframeSrc.includes("youtu.be")) {
+      if (true) {
         // Non-Site iframe - add placeholder styling
         if (!node.style) node.style = {};
         if (!node.fills || node.fills.length === 0) {
@@ -2790,6 +2717,9 @@ export class DOMExtractor {
         depth
       );
     }
+
+    // Extract special properties (IMG, SVG, etc.)
+    await this.extractSpecialPropertiesSafe(element, node, computed);
 
     // Extract pseudo-elements
     await this.extractPseudoElementsSafe(element, node);
@@ -3879,12 +3809,6 @@ export class DOMExtractor {
     ].includes(tagName);
   }
 
-  // ENHANCED: Detect if an element is a Site-specific element that needs special handling
-  // NOTE: Disabled for generic URL extraction - returns false for all elements
-  private isSiteElement(element: Element): boolean {
-    return false;
-  }
-
   /**
    * Detect if an element is interactive (button, link, input, dropdown, etc.)
    * Used for creating prototype frames with interactive elements
@@ -4054,8 +3978,17 @@ export class DOMExtractor {
   private shouldIgnorePhantomContainer(element: Element): boolean {
     const tagName = element.tagName.toLowerCase();
 
-    // CRITICAL: NEVER skip document root elements - this would zero the entire tree
+    // CRITICAL GUARD: NEVER skip document root elements - this would zero the entire tree
+    // This guard is the PRIMARY defense against root pruning regressions
     if (tagName === "html" || tagName === "body") {
+      // ROOT_PRUNING_GUARD: Log if this guard was triggered to detect future regression attempts
+      const computed = ExtractionValidation.safeGetComputedStyle(element);
+      if (computed && this.doesNotPaint(computed)) {
+        console.warn(
+          `🛡️ [ROOT_PRUNING_GUARD] Prevented pruning of <${tagName}> (doesNotPaint=true). ` +
+            `This should never happen - investigate why root has non-painting styles.`
+        );
+      }
       return false;
     }
 
@@ -4149,14 +4082,15 @@ export class DOMExtractor {
 
   /**
    * Checks if an element has any of the universal non-painting conditions.
-   * If ANY of these are true, the element AND all descendants are invisible.
+   * IMPORTANT: Only includes conditions where descendants are ALSO invisible.
+   * Does NOT include visibility:hidden because descendants can override with visibility:visible.
    */
   private doesNotPaint(computed: CSSStyleDeclaration): boolean {
     // opacity: 0 - element and all descendants are transparent
     if (computed.opacity === "0") return true;
 
-    // visibility: hidden - self doesn't paint
-    if (computed.visibility === "hidden") return true;
+    // NOTE: visibility:hidden is NOT included here because descendants can override it
+    // It's handled separately in hasVisiblePaintingDescendants
 
     // clip: rect(0,0,0,0) - SR only pattern
     const clip = computed.clip || "";
@@ -4262,14 +4196,18 @@ export class DOMExtractor {
       const childComputed = ExtractionValidation.safeGetComputedStyle(child);
       if (!childComputed) continue;
 
-      // Skip if child doesn't paint due to universal conditions
-      if (this.doesNotPaint(childComputed)) continue;
+      // CRITICAL FIX: visibility:hidden can be overridden by visibility:visible descendants
+      // We must recurse into visibility:hidden elements, not skip them
+      const isVisibilityHidden = childComputed.visibility === "hidden";
+
+      // Skip only if display:none or truly universal non-painting conditions (NOT visibility:hidden)
       if (childComputed.display === "none") continue;
+      if (!isVisibilityHidden && this.doesNotPaint(childComputed)) continue;
 
       // Check if child paints something
       if (this.hasVisiblePaint(child, childComputed)) return true;
 
-      // Recurse into child
+      // Recurse into child (including visibility:hidden elements)
       if (this.hasVisiblePaintingDescendants(child, maxDepth - 1)) return true;
     }
 
@@ -4385,7 +4323,7 @@ export class DOMExtractor {
     try {
       // ENHANCED: Special handling for Site comments to extract actual content
       const tagName = element.tagName.toLowerCase();
-      if (tagName.startsWith("x-site-element") && tagName.includes("comment")) {
+      if (false) {
         // For Site comment elements, use innerText to get rendered content
         const innerText = (element as HTMLElement).innerText;
         if (innerText && innerText.trim().length > 0) {
@@ -4641,9 +4579,19 @@ export class DOMExtractor {
 
       // Shadow DOM handled by childNodes selection above (awaited via normal processing paths).
     } catch (error) {
+      // CRITICAL FIX: Re-throw node cap and timeout errors to stop recursion immediately
+      const msg = error instanceof Error ? error.message : "Unknown error";
+      if (
+        msg.includes("exceeded node cap") ||
+        msg.includes("timed out") ||
+        msg.includes("TIMEOUT")
+      ) {
+        throw error;
+      }
+
       this.errorTracker.recordError(
         "processChildrenSafe",
-        error instanceof Error ? error.message : "Unknown error",
+        msg,
         element,
         "error"
       );
@@ -7564,18 +7512,6 @@ export class DOMExtractor {
     const tagName = element.tagName.toLowerCase();
 
     try {
-      // ENHANCED: Handle Site custom web components before standard tags
-      // CRITICAL FIX: Check for ALL Site web component patterns (x-site-*, yt-*)
-      if (
-        tagName.startsWith("x-site-element") ||
-        tagName.startsWith("yt-") ||
-        this.isSiteElement(element)
-      ) {
-        await this.handleSiteWebComponent(element, node, computed);
-        // Continue processing to extract children and styles
-        // Don't return early - we still need to extract the element's properties
-      }
-
       switch (tagName) {
         case "img":
           await this.handleImageElement(
@@ -7830,12 +7766,34 @@ export class DOMExtractor {
               symbolDoc = this.svgSpriteCache.get(absUrl)!;
             } else {
               try {
-                const resp = await fetch(absUrl, {
-                  credentials: "include" as any,
+                // CRITICAL FIX: Use background fetch for cross-origin SVGs to bypass CORS
+                const response: any = await new Promise((resolve) => {
+                  chrome.runtime.sendMessage(
+                    { type: "FETCH_ASSET", url: absUrl },
+                    (response) => {
+                      if (chrome.runtime.lastError) {
+                        resolve({
+                          ok: false,
+                          error: chrome.runtime.lastError.message,
+                        });
+                      } else {
+                        resolve(response);
+                      }
+                    }
+                  );
                 });
-                if (resp.ok) {
-                  const text = await resp.text();
-                  symbolDoc = parser.parseFromString(text, "image/svg+xml");
+
+                if (response && response.ok && response.data) {
+                  // response.data is base64
+                  let svgStr = "";
+                  if (response.data.includes("base64,")) {
+                    svgStr = atob(response.data.split("base64,")[1]);
+                  } else {
+                    // Try treating as raw if not base64 marked (unlikely from background)
+                    svgStr = atob(response.data);
+                  }
+
+                  symbolDoc = parser.parseFromString(svgStr, "image/svg+xml");
                   this.svgSpriteCache.set(absUrl, symbolDoc);
                 }
               } catch {
@@ -8075,7 +8033,7 @@ export class DOMExtractor {
       }
     };
 
-    // Lazy-loading attributes used by many sites (incl. Etsy)
+    // Lazy-loading attributes used by many sites (incl. Etsy, YouTube)
     // CRITICAL: Check multiple lazy-loading patterns to catch all Etsy images
     if (
       !ExtractionValidation.isValidUrl(imageUrl) ||
@@ -8494,14 +8452,8 @@ export class DOMExtractor {
       embedSrc = iframe.src || iframe.getAttribute("src") || null;
       embedTitle = iframe.title || iframe.getAttribute("title") || null;
 
-      // Detect Site iframes
-      if (embedSrc && /site\.com|youtu\.be/.test(embedSrc)) {
-        embedType = "site";
-        node.name = "Site Video";
-      } else {
-        embedType = "iframe";
-        node.name = embedTitle || "Iframe";
-      }
+      embedType = "iframe";
+      node.name = embedTitle || "Iframe";
     } else if (tagName === "embed") {
       const embed = element as HTMLEmbedElement;
       embedSrc = embed.src || embed.getAttribute("src") || null;
@@ -8520,444 +8472,6 @@ export class DOMExtractor {
       src: embedSrc,
       title: embedTitle,
     };
-
-    // ENHANCED: For Site iframes, extract thumbnail with multiple fallback options
-    if (embedType === "site" && embedSrc) {
-      try {
-        // ENHANCED: Extract video ID from all Site URL patterns
-        // Supports: /watch?v=, /embed/, /v/, youtu.be/, /shorts/, etc.
-        let videoId: string | null = null;
-
-        // Pattern 1: site.com/watch?v=VIDEO_ID
-        const watchMatch = embedSrc.match(/[?&]v=([^&\s#]+)/);
-        if (watchMatch && watchMatch[1]) {
-          videoId = watchMatch[1];
-        }
-
-        // Pattern 2: site.com/embed/VIDEO_ID
-        if (!videoId) {
-          const embedMatch = embedSrc.match(/\/embed\/([^?&\s]+)/);
-          if (embedMatch && embedMatch[1]) {
-            videoId = embedMatch[1];
-          }
-        }
-
-        // Pattern 3: site.com/v/VIDEO_ID
-        if (!videoId) {
-          const vMatch = embedSrc.match(/\/v\/([^?&\s]+)/);
-          if (vMatch && vMatch[1]) {
-            videoId = vMatch[1];
-          }
-        }
-
-        // Pattern 4: youtu.be/VIDEO_ID
-        if (!videoId) {
-          const shortMatch = embedSrc.match(/youtu\.be\/([^?&\s]+)/);
-          if (shortMatch && shortMatch[1]) {
-            videoId = shortMatch[1];
-          }
-        }
-
-        // Pattern 5: site.com/shorts/VIDEO_ID
-        if (!videoId) {
-          const shortsMatch = embedSrc.match(/\/shorts\/([^?&\s]+)/);
-          if (shortsMatch && shortsMatch[1]) {
-            videoId = shortsMatch[1];
-          }
-        }
-
-        if (videoId) {
-          // ENHANCED: Try multiple thumbnail quality options with fallbacks
-          const thumbnailOptions = [
-            `https://img.site.com/vi/${videoId}/maxresdefault.jpg`, // Highest quality
-            `https://img.site.com/vi/${videoId}/hqdefault.jpg`, // High quality
-            `https://img.site.com/vi/${videoId}/mqdefault.jpg`, // Medium quality
-            `https://img.site.com/vi/${videoId}/sddefault.jpg`, // Standard quality
-          ];
-
-          let thumbnailCaptured = false;
-
-          // Try each thumbnail option until one succeeds
-          for (const thumbnailUrl of thumbnailOptions) {
-            try {
-              await this.captureImageSafe(thumbnailUrl);
-              const key = this.hashString(thumbnailUrl);
-
-              // Verify the image was actually captured (not just added to queue)
-              const asset = this.assets.images.get(thumbnailUrl);
-              if (asset) {
-                if (!node.fills) node.fills = [];
-                // ENHANCED: Append thumbnail to existing fills (preserve background colors)
-                // Note: In Figma, fills render bottom-to-top, so pushing adds to the top layer
-                const thumbnailFill = {
-                  type: "IMAGE",
-                  imageHash: key,
-                  scaleMode: "FILL",
-                  visible: true,
-                  url: thumbnailUrl, // Store URL for fallback
-                };
-                // Append thumbnail to fills array (it will be rendered on top)
-                node.fills.push(thumbnailFill);
-                node.imageHash = key;
-                thumbnailCaptured = true;
-                console.log(
-                  `✅ [SITE] Captured thumbnail for video ${videoId}`
-                );
-                break; // Success, stop trying other options
-              }
-            } catch (thumbError) {
-              // Continue to next thumbnail option
-              continue;
-            }
-          }
-
-          // If no thumbnail was captured, add video metadata for reference
-          if (!thumbnailCaptured) {
-            console.warn(
-              `⚠️ [SITE] Could not capture thumbnail for video ${videoId}`
-            );
-            // Store video metadata for potential manual thumbnail fetch
-            node.videoMetadata = {
-              platform: "site",
-              videoId: videoId,
-              url: embedSrc,
-              thumbnailUrls: thumbnailOptions,
-            };
-          }
-
-          // ENHANCED: Store comprehensive Site metadata
-          node.embed = {
-            ...node.embed,
-            videoId: videoId,
-            platform: "site",
-            thumbnailCaptured: thumbnailCaptured,
-          };
-        } else {
-          console.warn(
-            `⚠️ [SITE] Could not extract video ID from URL: ${embedSrc}`
-          );
-        }
-      } catch (error) {
-        // Site parsing failed, continue without thumbnail
-        this.errorTracker.recordError(
-          "handleEmbedElement",
-          `Failed to extract Site thumbnail: ${
-            error instanceof Error ? error.message : "Unknown"
-          }`,
-          element,
-          "warning"
-        );
-      }
-    }
-  }
-
-  // ENHANCED: Handle Site custom web components (x-site-player, x-site-watch-flexy, x-site-comments, etc.)
-  private async handleSiteWebComponent(
-    element: Element,
-    node: any,
-    computed: CSSStyleDeclaration
-  ): Promise<void> {
-    try {
-      const tagName = element.tagName.toLowerCase();
-
-      // Site video player component (x-site-player, x-site-watch-flexy, #movie_player)
-      if (
-        tagName === "x-site-element" ||
-        tagName === "x-site-element" ||
-        tagName.includes("player") ||
-        element.id === "movie_player" ||
-        element.id === "player-container" ||
-        element.classList.contains("x-site-element")
-      ) {
-        node.name = node.name || "Site Video Player";
-        node.isMainVideoPlayer = true; // Mark as main player for special handling
-
-        // Extract video ID from page URL (for main player, not just iframes)
-        const pageUrl = window.location.href;
-        let videoId: string | null = null;
-
-        // Try to extract from page URL (most reliable for main player)
-        const urlMatch = pageUrl.match(/[?&]v=([^&\s#]+)/);
-        if (urlMatch && urlMatch[1]) {
-          videoId = urlMatch[1];
-          console.log(`✅ [SITE] Extracted video ID from URL: ${videoId}`);
-        }
-
-        // Also check for video ID in iframe within this component
-        if (!videoId) {
-          const iframe = element.querySelector("iframe");
-          if (iframe) {
-            const iframeSrc =
-              (iframe as HTMLIFrameElement).src ||
-              iframe.getAttribute("src") ||
-              "";
-            const iframeMatch =
-              iframeSrc.match(/[?&]v=([^&\s#]+)/) ||
-              iframeSrc.match(/\/embed\/([^?&\s]+)/) ||
-              iframeSrc.match(/youtu\.be\/([^?&\s]+)/);
-            if (iframeMatch && iframeMatch[1]) {
-              videoId = iframeMatch[1];
-              console.log(
-                `✅ [SITE] Extracted video ID from iframe: ${videoId}`
-              );
-            }
-          }
-        }
-
-        // ENHANCED: Also check for video ID in data attributes or meta tags
-        if (!videoId) {
-          const videoIdAttr =
-            element.getAttribute("video-id") ||
-            element.getAttribute("data-video-id");
-          if (videoIdAttr) {
-            videoId = videoIdAttr;
-            console.log(
-              `✅ [SITE] Extracted video ID from attribute: ${videoId}`
-            );
-          }
-        }
-
-        // ENHANCED: Extract thumbnail for main video player with priority
-        if (videoId) {
-          const thumbnailOptions = [
-            `https://img.site.com/vi/${videoId}/maxresdefault.jpg`,
-            `https://img.site.com/vi/${videoId}/hqdefault.jpg`,
-            `https://img.site.com/vi/${videoId}/mqdefault.jpg`,
-            `https://img.site.com/vi/${videoId}/sddefault.jpg`,
-          ];
-
-          let thumbnailCaptured = false;
-          let thumbnailKey: string | null = null;
-          let thumbnailUrl: string | null = null;
-
-          // Try each thumbnail option with priority
-          for (const thumbUrl of thumbnailOptions) {
-            try {
-              await this.captureImageSafe(thumbUrl);
-              const key = this.hashString(thumbUrl);
-              const asset = this.assets.images.get(thumbUrl);
-
-              if (asset) {
-                thumbnailKey = key;
-                thumbnailUrl = thumbUrl;
-                thumbnailCaptured = true;
-                console.log(
-                  `✅ [SITE] Captured thumbnail for main player video ${videoId} (${
-                    thumbUrl.includes("maxresdefault")
-                      ? "maxres"
-                      : thumbUrl.includes("hqdefault")
-                      ? "hq"
-                      : "standard"
-                  })`
-                );
-                break; // Use first successful thumbnail
-              }
-            } catch {
-              continue;
-            }
-          }
-
-          // ENHANCED: Apply thumbnail to node fills (prepend to preserve background colors)
-          if (thumbnailCaptured && thumbnailKey && thumbnailUrl) {
-            if (!node.fills) node.fills = [];
-            // ENHANCED: Append thumbnail to existing fills (preserve background colors)
-            // The thumbnail should be on top, but background colors should remain visible
-            // Note: In Figma, fills render bottom-to-top, so pushing adds to the top layer
-            const thumbnailFill = {
-              type: "IMAGE",
-              imageHash: thumbnailKey,
-              scaleMode: "FILL",
-              visible: true,
-              url: thumbnailUrl,
-              priority: "high", // Mark as high priority
-            };
-            // Append thumbnail to fills array (it will be rendered on top)
-            node.fills.push(thumbnailFill);
-            node.imageHash = thumbnailKey;
-            console.log(`✅ [SITE] Applied thumbnail fill to main player node`);
-          }
-
-          if (!thumbnailCaptured) {
-            console.warn(
-              `⚠️ [SITE] Could not capture thumbnail for main player video ${videoId}`
-            );
-            node.videoMetadata = {
-              platform: "site",
-              videoId: videoId,
-              url: pageUrl,
-              thumbnailUrls: thumbnailOptions,
-            };
-          }
-
-          node.embed = {
-            type: "site",
-            videoId: videoId,
-            platform: "site",
-            thumbnailCaptured: thumbnailCaptured,
-            isMainPlayer: true,
-          };
-        }
-      }
-
-      // Site comments section (x-site-comments, x-site-comment-thread-renderer)
-      if (
-        tagName === "x-site-element" ||
-        tagName === "x-site-element" ||
-        tagName.includes("comment") ||
-        element.id === "comments" ||
-        element.classList.contains("x-site-element")
-      ) {
-        node.name = node.name || "Site Comments";
-        node.isSiteComments = true;
-
-        // ENHANCED: Wait for comments to load and extract actual comment content
-        try {
-          // Check if comments are already loaded
-          let commentElements = element.querySelectorAll("x-site-element");
-
-          if (commentElements.length === 0) {
-            // Comments might be loading - wait and try to trigger
-            console.log("⏳ [SITE] Waiting for comments to load...");
-
-            // ENHANCED: Use safer scroll method to avoid triggering Site navigation
-            const originalScroll =
-              window.pageYOffset || document.documentElement.scrollTop;
-
-            // Use manual scroll instead of scrollIntoView to avoid navigation
-            try {
-              const elementRect = element.getBoundingClientRect();
-              const targetScroll = originalScroll + elementRect.top - 100;
-
-              // Scroll to comments section
-              window.scrollTo({
-                top: Math.max(0, targetScroll),
-                behavior: "instant",
-              });
-              await new Promise((resolve) => setTimeout(resolve, 1000));
-
-              // Check again with additional selectors
-              commentElements = element.querySelectorAll("x-site-element");
-
-              // If still no comments, scroll a bit more and wait longer
-              if (commentElements.length === 0) {
-                window.scrollTo({
-                  top: targetScroll + 300,
-                  behavior: "instant",
-                });
-                await new Promise((resolve) => setTimeout(resolve, 1500));
-
-                // Check again with even more selectors
-                commentElements = element.querySelectorAll("x-site-element");
-              }
-            } catch (scrollError) {
-              console.warn(
-                "⚠️ [SITE] Could not scroll to comments element:",
-                scrollError
-              );
-            }
-
-            // Restore scroll
-            try {
-              window.scrollTo({ top: originalScroll, behavior: "instant" });
-              await new Promise((resolve) => setTimeout(resolve, 200));
-            } catch (restoreError) {
-              // Ignore restore errors
-            }
-          }
-
-          // ENHANCED: Extract actual comment content, not just structure
-          if (commentElements.length > 0) {
-            console.log(
-              `✅ [SITE] Found ${commentElements.length} comment threads`
-            );
-            node.commentThreadCount = commentElements.length;
-
-            // Extract sample comments for reference
-            const sampleComments: string[] = [];
-            for (let i = 0; i < Math.min(commentElements.length, 10); i++) {
-              const commentEl = commentElements[i];
-              const commentText =
-                (commentEl as HTMLElement).innerText ||
-                commentEl.textContent ||
-                "";
-              if (
-                commentText &&
-                commentText.trim().length > 0 &&
-                !commentText.toLowerCase().includes("lorem ipsum")
-              ) {
-                sampleComments.push(commentText.substring(0, 200)); // First 200 chars
-              }
-            }
-            if (sampleComments.length > 0) {
-              node.sampleComments = sampleComments;
-            }
-          } else {
-            // ENHANCED: Check if comments are disabled or hidden
-            const commentsDisabled =
-              element.querySelector('[class*="disabled"]') ||
-              element.querySelector('[id*="disabled"]') ||
-              element.getAttribute("disabled") !== null;
-
-            const computedStyle = window.getComputedStyle(element);
-            const commentsHidden =
-              (element instanceof HTMLElement &&
-                (element.style.display === "none" ||
-                  element.style.visibility === "hidden")) ||
-              computedStyle.display === "none" ||
-              computedStyle.visibility === "hidden";
-
-            if (commentsDisabled || commentsHidden) {
-              console.log(
-                "ℹ️ [SITE] Comments appear to be disabled or hidden on this video"
-              );
-              node.commentsDisabled = true;
-            } else {
-              // Only log as info - this is expected for some videos (comments disabled, age-restricted, etc.)
-              console.log(
-                "ℹ️ [SITE] Comments section found but no comment threads loaded (may be disabled, age-restricted, or still loading)"
-              );
-            }
-          }
-
-          // Extract comment count if available
-          const commentCountEl =
-            element.querySelector('[id="count"]') ||
-            element.querySelector(".count-text") ||
-            element.querySelector('[class*="count"]') ||
-            element.querySelector('yt-formatted-string[id*="count"]');
-          if (commentCountEl) {
-            const commentCount =
-              (commentCountEl as HTMLElement).innerText ||
-              commentCountEl.textContent ||
-              "";
-            node.commentCount = commentCount;
-            console.log(`✅ [SITE] Comment count: ${commentCount}`);
-          }
-        } catch (error) {
-          console.warn(
-            `⚠️ [SITE] Error handling comments: ${
-              error instanceof Error ? error.message : "Unknown"
-            }`
-          );
-        }
-      }
-
-      // Mark as Site element for special handling
-      node.isSiteElement = true;
-      if (!node.metadata) node.metadata = {};
-      node.metadata.siteComponent = {
-        tagName: tagName,
-        className: this.getClassNameSafe(element),
-        id: element.id || "",
-      };
-    } catch (error) {
-      this.errorTracker.recordError(
-        "handleSiteWebComponent",
-        error instanceof Error ? error.message : "Unknown error",
-        element,
-        "warning"
-      );
-    }
   }
 
   // ============================================================================
@@ -8981,13 +8495,43 @@ export class DOMExtractor {
         return;
       }
 
-      // Fetch SVG as text content (not binary)
-      const response = await fetch(url);
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-      }
+      // Fetch SVG via background script to bypass CORS
+      let svgContent = "";
 
-      const svgContent = await response.text();
+      try {
+        const response: any = await new Promise((resolve) => {
+          chrome.runtime.sendMessage(
+            { type: "FETCH_ASSET", url },
+            (response) => {
+              if (chrome.runtime.lastError) {
+                resolve({ ok: false, error: chrome.runtime.lastError.message });
+              } else {
+                resolve(response);
+              }
+            }
+          );
+        });
+
+        if (!response || !response.ok) {
+          throw new Error(response?.error || `Background fetch failed for SVG`);
+        }
+
+        // Decode base64 data URL back to string for SVG parsing
+        // Data URL format: data:image/svg+xml;base64,...
+        const dataUrl = response.data || "";
+        if (dataUrl.includes("base64,")) {
+          const base64 = dataUrl.split("base64,")[1];
+          svgContent = atob(base64);
+        } else {
+          throw new Error("Invalid data URL format from background fetch");
+        }
+      } catch (err) {
+        throw new Error(
+          `SVG background fetch failed: ${
+            err instanceof Error ? err.message : String(err)
+          }`
+        );
+      }
       const hash = this.hashString(url);
 
       // Parse SVG dimensions if possible
@@ -9475,112 +9019,51 @@ export class DOMExtractor {
     this.activeImageFetches++;
 
     try {
-      const requestId = `fetch_${Date.now()}_${Math.random()
-        .toString(36)
-        .substr(2, 9)}`;
-
-      // 2. Hard Timeout Wrap
-      // Ensure we don't wait forever for the background script
-      const timeoutMs = 15000; // 15s hard limit
-      const fetchPromise = new Promise<{
-        base64: string;
-        width: number;
-        height: number;
-        mimeType?: string;
-      }>((resolve) => {
-        // Setup timeout handler
-        const timeoutId = setTimeout(() => {
-          console.warn(
-            `⚠️ [FETCH_IMAGE] Timeout (${timeoutMs}ms) for: ${url.substring(
-              0,
-              80
-            )}...`
-          );
-          // Mark as failed to prevent re-fetch
-          this.failedImageUrls.add(url);
-          window.removeEventListener("message", messageHandler);
-          // Return empty on timeout
-          resolve({ base64: "", width: 0, height: 0, mimeType: undefined });
-        }, timeoutMs);
-
-        const messageHandler = (event: MessageEvent) => {
-          // Only accept messages from ourselves (window)
-          if (event.source !== window) return;
-
-          if (
-            event.data?.type === "FETCH_IMAGE_PROXY_RESPONSE" &&
-            event.data?.requestId === requestId
-          ) {
-            clearTimeout(timeoutId);
-            window.removeEventListener("message", messageHandler);
-
-            if (event.data.success && event.data.data?.base64) {
-              const base64 = event.data.data.base64;
-              // Track successful fetches
-              this.successfulImageFetches++;
-              resolve({
-                base64,
-                width: event.data.data.width || 0,
-                height: event.data.data.height || 0,
-                mimeType: event.data.data.mimeType,
-              });
-            } else {
-              const error = event.data.error || "Unknown error";
-              // Mark as failed to prevent re-fetch
-              this.failedImageUrls.add(url);
-              this.imageDownloadFailures.push({
-                url,
-                reason: String(error),
-                phase: "proxy_response",
-              });
-              resolve({ base64: "", width: 0, height: 0, mimeType: undefined });
-            }
+      // 2. Uses the standard FETCH_ASSET message handled by background.ts
+      // This bypasses CORS by running in the background context with <all_urls> permission
+      const response: any = await new Promise((resolve) => {
+        chrome.runtime.sendMessage({ type: "FETCH_ASSET", url }, (response) => {
+          if (chrome.runtime.lastError) {
+            // If extension context invalidated, this will fire
+            resolve({ ok: false, error: chrome.runtime.lastError.message });
+          } else {
+            resolve(response);
           }
-        };
-
-        window.addEventListener("message", messageHandler);
-
-        // Send request to content script via postMessage
-        window.postMessage(
-          {
-            type: "FETCH_IMAGE_PROXY",
-            url,
-            requestId,
-          },
-          "*"
-        );
+        });
       });
 
-      // Race against the internal timeout (implied by the promise structure above,
-      // but explicitly checking failure recording here if needed)
-      const result = await fetchPromise;
-      if (!result.base64) {
-        // It might have failed silently or timed out; ensure recorded if not already
-        const alreadyRecorded = this.imageDownloadFailures.some(
-          (f) => f.url === url
-        );
-        if (!alreadyRecorded) {
-          this.imageDownloadFailures.push({
-            url,
-            reason: "Timeout or Empty Response",
-            phase: "proxy_fetch",
-          });
+      if (response && response.ok && response.data) {
+        // Success!
+        let base64 = response.data;
+        // Most of our internal logic expects raw base64 string for the `base64` property
+        if (base64.startsWith("data:")) {
+          const parts = base64.split(",");
+          if (parts.length > 1) {
+            base64 = parts[1];
+          }
         }
+
+        // Track successful fetches
+        this.successfulImageFetches = (this.successfulImageFetches || 0) + 1;
+
+        return {
+          base64: base64,
+          width: 0, // Let plugin/Figma determine dimensions
+          height: 0,
+          mimeType: response.mimeType,
+        };
+      } else {
+        throw new Error(response?.error || "Background fetch failed");
       }
-      return result;
-    } catch (error) {
-      const errorMsg = error instanceof Error ? error.message : String(error);
-      console.warn(
-        `⚠️ [FETCH_IMAGE] Exception in fetchImageViaBackgroundSafe: ${errorMsg}`
-      );
-      this.imageDownloadFailures.push({
-        url,
-        reason: errorMsg,
-        phase: "proxy_exception",
-      });
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (msg.includes("Extension context invalidated")) {
+        console.error("❌ [CRITICAL] Extension reloaded during capture");
+      }
+
+      this.failedImageUrls.add(url);
       return { base64: "", width: 0, height: 0, mimeType: undefined };
     } finally {
-      // 3. Release Concurrency Slot
       this.activeImageFetches--;
       if (this.imageFetchQueue.length > 0) {
         const next = this.imageFetchQueue.shift();
@@ -10219,49 +9702,67 @@ export class DOMExtractor {
       .trim();
   }
 
-  /**
-   * Checks if a Site pathname is a channel page
-   */
-  private isSiteChannelPage(pathname: string): boolean {
-    return (
-      pathname.startsWith("/@") ||
-      pathname.startsWith("/channel/") ||
-      pathname.startsWith("/c/") ||
-      pathname.startsWith("/user/")
-    );
-  }
-
-  /**
-   * Extracts Site channel identifier from pathname
-   * Returns channel ID, @handle, or null
-   */
-  private extractSiteChannelId(pathname: string): string | null {
-    if (pathname.startsWith("/@")) {
-      // @channelname format
-      const match = pathname.match(/^\/@([^\/\?]+)/);
-      return match ? `@${match[1]}` : null;
-    }
-    if (pathname.startsWith("/channel/")) {
-      // /channel/CHANNEL_ID format
-      const match = pathname.match(/^\/channel\/([^\/\?]+)/);
-      return match ? match[1] : null;
-    }
-    if (pathname.startsWith("/c/")) {
-      // /c/channelname format
-      const match = pathname.match(/^\/c\/([^\/\?]+)/);
-      return match ? match[1] : null;
-    }
-    if (pathname.startsWith("/user/")) {
-      // /user/username format
-      const match = pathname.match(/^\/user\/([^\/\?]+)/);
-      return match ? match[1] : null;
-    }
-    return null;
-  }
-
   // ============================================================================
   // PARTIAL SCHEMA & FALLBACKS
   // ============================================================================
+
+  private returnPartialSchema(reason: string): WebToFigmaSchema {
+    console.warn(
+      `⚠️ [PARTIAL_SCHEMA] returning partial schema due to: ${reason}`
+    );
+
+    // If no schema in progress, create one from scratch
+    if (!this.schemaInProgress) {
+      // Create minimal valid schema
+      const fallbackRoot = this.createFallbackRootNode(reason);
+      this.schemaInProgress = {
+        version: "1.0.0",
+        metadata: {
+          title: document.title,
+          url: window.location.href,
+          viewport: this.extractViewportData(),
+          timestamp: new Date().toISOString(),
+          fonts: [],
+          createdAt: new Date().toISOString(),
+          captureId: `partial-${Date.now()}`,
+          fullCapture: false,
+          partialReason: reason,
+        },
+        root: fallbackRoot as any, // Type assertion if needed
+        assets: { images: {}, svgs: {} },
+        styles: { colors: {}, textStyles: {}, effects: {} },
+        components: { definitions: {} },
+      };
+    } else {
+      // Mark existing schema as partial
+      if (!this.schemaInProgress.metadata) {
+        this.schemaInProgress.metadata = {} as any;
+      }
+      this.schemaInProgress.metadata.fullCapture = false;
+      this.schemaInProgress.metadata.partialReason = reason;
+    }
+
+    // Ensure diagnostics block exists & record the reason
+    if (!this.schemaInProgress.diagnostics) {
+      this.schemaInProgress.diagnostics = {
+        userAgent: navigator.userAgent,
+        timestamp: new Date().toISOString(),
+        extractionDurationMs: Date.now() - this.extractionStartTime,
+        totalNodes: this.diagnostics.processedNodes,
+        success: false,
+        earlyReturnReason: [reason],
+        logs: this.errorTracker.getErrors().map((e) => e.message),
+      } as any;
+    } else {
+      this.schemaInProgress.diagnostics.success = false;
+      this.schemaInProgress.diagnostics.earlyReturnReason = [
+        ...(this.schemaInProgress.diagnostics.earlyReturnReason || []),
+        reason,
+      ];
+    }
+
+    return this.schemaInProgress;
+  }
 
   private createFallbackRootNode(reason: string = "unknown"): ElementNode {
     const viewport = this.extractViewportData();
@@ -11432,6 +10933,7 @@ export class DOMExtractor {
       totalNodes: 0,
       maxDepth: 0,
       nodesByType: {} as Record<string, number>,
+      nodesByHtmlTag: {} as Record<string, number>,
       transformNodes: 0,
       localSizeNodes: 0,
       captureMetadataNodes: 0,
@@ -11457,10 +10959,20 @@ export class DOMExtractor {
       memoryEfficiency: "Optimal",
     };
 
-    // Root dimensions
-    if (schema.root?.rect) {
-      stats.rootWidth = schema.root.rect.width || 0;
-      stats.rootHeight = schema.root.rect.height || 0;
+    // Root dimensions - check multiple possible locations
+    if (schema.root?.layout) {
+      stats.rootWidth = schema.root.layout.width || 0;
+      stats.rootHeight = schema.root.layout.height || 0;
+    } else if (schema.root?.absoluteLayout) {
+      stats.rootWidth = schema.root.absoluteLayout.width || 0;
+      stats.rootHeight = schema.root.absoluteLayout.height || 0;
+    } else {
+      // Fallback: get from window
+      stats.rootWidth = typeof window !== "undefined" ? window.innerWidth : 0;
+      stats.rootHeight =
+        typeof window !== "undefined"
+          ? document.documentElement.scrollHeight
+          : 0;
     }
 
     // Recursive node analysis
@@ -11468,9 +10980,16 @@ export class DOMExtractor {
       stats.totalNodes++;
       stats.maxDepth = Math.max(stats.maxDepth, depth);
 
-      // Node type tracking
-      const tagName = node.tagName?.toLowerCase() || "unknown";
-      stats.nodesByType[tagName] = (stats.nodesByType[tagName] || 0) + 1;
+      // Node type tracking - use htmlTag (correct property) and Figma type
+      const htmlTag =
+        node.htmlTag?.toLowerCase() || node.tagName?.toLowerCase() || "unknown";
+      const figmaType = node.type || "FRAME";
+
+      // Track by Figma type for better insights
+      stats.nodesByType[figmaType] = (stats.nodesByType[figmaType] || 0) + 1;
+
+      // Also track by HTML tag for debugging
+      stats.nodesByHtmlTag[htmlTag] = (stats.nodesByHtmlTag[htmlTag] || 0) + 1;
 
       // Pixel-perfect features
       if (node.absoluteTransform) stats.transformNodes++;
@@ -11478,15 +10997,20 @@ export class DOMExtractor {
       if (node.captureMetadata) stats.captureMetadataNodes++;
       if (node._boxSizingData) stats.boxSizingNodes++;
 
-      // Layout analysis
-      if (node.layout?.layoutContext?.display === "flex")
+      // Layout analysis - check multiple locations for flex/grid
+      const display =
+        node.layoutContext?.display ||
+        node.layout?.display ||
+        node.display ||
+        "";
+      if (display === "flex" || display === "inline-flex")
         stats.flexContainers++;
-      if (node.layout?.layoutContext?.display === "grid")
+      if (display === "grid" || display === "inline-grid")
         stats.gridContainers++;
 
-      // Asset tracking
-      if (tagName === "img") stats.images++;
-      if (tagName === "svg") stats.svgElements++;
+      // Asset tracking - use htmlTag
+      if (htmlTag === "img") stats.images++;
+      if (htmlTag === "svg") stats.svgElements++;
       if (node.imageHash || node.backgroundImage) stats.backgroundImages++;
 
       // Font tracking
@@ -11497,14 +11021,16 @@ export class DOMExtractor {
         fonts.forEach((font: string) => stats.uniqueFonts.add(font));
       }
 
-      // Interactive elements
-      if (tagName === "button") stats.buttons++;
-      if (tagName === "a") stats.links++;
-      if (["input", "select", "textarea", "form"].includes(tagName))
+      // Interactive elements - use htmlTag
+      if (htmlTag === "button" || node.interactionType === "button")
+        stats.buttons++;
+      if (htmlTag === "a" || node.interactionType === "link") stats.links++;
+      if (["input", "select", "textarea", "form"].includes(htmlTag))
         stats.formElements++;
       if (
         node.isInteractive ||
-        ["button", "a", "input", "select"].includes(tagName)
+        node.interactionType ||
+        ["button", "a", "input", "select"].includes(htmlTag)
       ) {
         stats.interactiveElements++;
       }
@@ -11653,7 +11179,9 @@ export class DOMExtractor {
     node: any
   ): Promise<void> {
     try {
-      const { captureElementScreenshot } = await import("./element-screenshot");
+      // NOTE: Using static import instead of dynamic import to avoid
+      // webpack async chunk loader, which triggers TrustedScriptURL
+      // CSP violations on sites like YouTube that enforce Trusted Types.
       const dataUrl = await captureElementScreenshot(element);
 
       if (dataUrl && node.rasterize) {
