@@ -86,3 +86,7 @@ figma-plugin/dist/
 *.swp
 *.tmp
 transform_fix.tmp
+auto-deploy.sh
+open-deploy.sh
+deploy-now.sh
+railway-deploy.json
