@@ -1,9 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 
-const REPO_ROOT = "/Users/skirk92/figmacionvert-2";
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const REPO_ROOT = path.resolve(__dirname, "..", "..");
 const EXT_DIST = path.join(REPO_ROOT, "chrome-extension", "dist");
 const MANIFEST_PATH = path.join(EXT_DIST, "manifest.json");
 const RUNS_DIR = path.join(REPO_ROOT, "runs");
@@ -15,6 +18,7 @@ const TARGET_URL = process.argv.includes("--url")
 
 // You MUST set this to match your UI button text
 const FULL_PAGE_BUTTON_LABELS = [
+  "Initialize Capture",
   "Full Page Capture",
   "Full page capture",
   "FULL PAGE CAPTURE",
@@ -101,6 +105,13 @@ async function clickFullPageCaptureInPopup(popupPage) {
   const testidBtn = popupPage.locator('[data-testid="full-page-capture"]');
   if (await testidBtn.count()) {
     await testidBtn.first().click({ timeout: 5000 });
+    return true;
+  }
+
+  // Common stable id used by the current popup implementation.
+  const idBtn = popupPage.locator("#capture-full-page");
+  if (await idBtn.count()) {
+    await idBtn.first().click({ timeout: 5000 });
     return true;
   }
 

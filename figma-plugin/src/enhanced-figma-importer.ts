@@ -30,7 +30,10 @@ import {
   exportDebugArtifact,
 } from "./hierarchy-inference/diagnostics";
 import { ProfessionalLayoutSolver, prepareLayoutSchema } from "./layout-solver";
-import { optimizeFigmaTree, type FigmaOptimizationOptions } from "./figma-tree-optimizer";
+import {
+  optimizeFigmaTree,
+  type FigmaOptimizationOptions,
+} from "./figma-tree-optimizer";
 
 // Import shared schema types (CRITICAL: Single source of truth)
 import type { WebToFigmaSchema, ElementNode } from "../../shared/schema";
@@ -263,7 +266,7 @@ class ValidationUtils {
           hasId: !!node.id,
           idType: typeof node.id,
           node: node,
-        }
+        },
       );
       return null;
     }
@@ -296,7 +299,7 @@ class ValidationUtils {
           hasTagName: !!node.tagName,
           tagNameValue: node.tagName,
           nodeKeys: Object.keys(node).slice(0, 20),
-        }
+        },
       );
       return null;
     }
@@ -395,9 +398,13 @@ export class EnhancedFigmaImporter {
   private processedNodeCount: number = 0;
   private loadedFonts = new Set<string>();
   private mainFrame: FrameNode | null = null;
+  private skippedPathologicalNodeIds = new Set<string>();
   public diagnosticCollector: DiagnosticCollector; // Public so NodeBuilder can access
 
-  constructor(private data: any, options: Partial<EnhancedImportOptions> = {}) {
+  constructor(
+    private data: any,
+    options: Partial<EnhancedImportOptions> = {},
+  ) {
     (this as any).importStartTime = Date.now();
     // DEBUG: Log what schema data we received
     console.log("🔍 [EnhancedFigmaImporter] Constructor received data:", {
@@ -435,7 +442,7 @@ export class EnhancedFigmaImporter {
     const sourceUrl = data?.url || data?.metadata?.url || "unknown";
     this.diagnosticCollector = new DiagnosticCollector(sourceUrl);
     console.log(
-      "📊 [DIAGNOSTICS] Diagnostic collector initialized for import tracking"
+      "📊 [DIAGNOSTICS] Diagnostic collector initialized for import tracking",
     );
 
     // ENHANCED: Scale factor is now fixed at 1.0 because the extractor provides CSS pixels.
@@ -443,7 +450,7 @@ export class EnhancedFigmaImporter {
     const devicePixelRatio = data.metadata?.devicePixelRatio || 1;
     this.scaleFactor = 1;
     console.log(
-      `📏 [SCALE FACTOR] Fixed scale factor: ${this.scaleFactor} (extraction dpr was: ${devicePixelRatio})`
+      `📏 [SCALE FACTOR] Fixed scale factor: ${this.scaleFactor} (extraction dpr was: ${devicePixelRatio})`,
     );
 
     // Initialize managers
@@ -459,6 +466,7 @@ export class EnhancedFigmaImporter {
       usePixelPerfectPositioning: true,
       createScreenshotOverlay: false,
       showValidationMarkers: false,
+      diagnosticCollector: this.diagnosticCollector,
     };
 
     this.nodeBuilder = new NodeBuilder(
@@ -466,7 +474,7 @@ export class EnhancedFigmaImporter {
       new ComponentManager(data.components),
       builderImportOptions,
       { ...(data.assets || {}), baseUrl: data?.metadata?.url },
-      undefined
+      undefined,
     );
 
     console.log("🎯 Production-grade importer initialized:", this.options);
@@ -487,7 +495,7 @@ export class EnhancedFigmaImporter {
           data && typeof data === "object"
             ? JSON.stringify(data).substring(0, 300) + "..."
             : String(data),
-      }
+      },
     );
 
     if (!data || typeof data !== "object") {
@@ -582,7 +590,7 @@ export class EnhancedFigmaImporter {
             runId: "prod-run",
             hypothesisId: "production",
           }),
-        }
+        },
       ).catch(() => {});
     } catch {
       // Silent fail for logging
@@ -616,7 +624,7 @@ export class EnhancedFigmaImporter {
             new Promise((_, reject) => {
               setTimeout(
                 () => reject(new Error("Style creation timeout")),
-                30000
+                30000,
               );
             }),
           ]);
@@ -632,11 +640,11 @@ export class EnhancedFigmaImporter {
         } catch (styleError) {
           console.warn(
             "⚠️ [ENHANCED-IMPORTER] Style creation failed/timeout, continuing:",
-            styleError
+            styleError,
           );
           this.postProgress(
             "Skipping styles due to timeout, continuing import...",
-            12
+            12,
           );
           // Continue without styles rather than hanging
         }
@@ -651,7 +659,7 @@ export class EnhancedFigmaImporter {
       if (this.data.designTokensRegistry?.variables) {
         this.postProgress("Creating design tokens...", 10);
         this.designTokensManager = new DesignTokensManager(
-          this.data.designTokensRegistry
+          this.data.designTokensRegistry,
         );
         await this.designTokensManager.createFigmaVariables();
       }
@@ -693,7 +701,7 @@ export class EnhancedFigmaImporter {
               runId: "fix1",
               hypothesisId: "H_EMPTY_TREE_FALLBACK",
             }),
-          }
+          },
         ).catch(() => {});
         // #endregion
       }
@@ -707,7 +715,7 @@ export class EnhancedFigmaImporter {
         hasScreenshot
       ) {
         const screenshotDataUrl = this.normalizeScreenshotToDataUrl(
-          this.data.screenshot
+          this.data.screenshot,
         );
         if (screenshotDataUrl) {
           const overlay = await ScreenshotOverlay.createReferenceOverlay(
@@ -717,7 +725,7 @@ export class EnhancedFigmaImporter {
               opacity: shouldForceScreenshotFallback ? 1 : 0.3,
               visible: true,
               position: "background",
-            }
+            },
           );
           // #region agent log
           fetch(
@@ -740,7 +748,7 @@ export class EnhancedFigmaImporter {
                 runId: "fix1",
                 hypothesisId: "H_EMPTY_TREE_FALLBACK",
               }),
-            }
+            },
           ).catch(() => {});
           // #endregion
         }
@@ -751,8 +759,9 @@ export class EnhancedFigmaImporter {
       await this.processNodesWithBatchingRobust(mainFrame);
       this.checkTimeout();
 
-      // Step 7: Semantic Tree Optimization (NEW)
-      if (this.options.enableSemanticTreeOptimization !== false) {
+      // Step 7: Semantic Tree Optimization (opt-in only)
+      // Pixel-perfect imports should not mutate layout semantics unless explicitly requested.
+      if (this.options.enableSemanticTreeOptimization === true) {
         this.postProgress("Optimizing tree structure...", 85);
         console.log("🎨 [OPTIMIZER] Starting semantic tree optimization...");
 
@@ -761,8 +770,10 @@ export class EnhancedFigmaImporter {
           detectComponents: this.options.detectComponents ?? true,
           groupByRole: this.options.groupByRole ?? false, // Conservative default
           applyNamingConventions: this.options.semanticNaming ?? true,
-          addVisualMarkers: this.options.addVisualMarkers ?? true,
-          colorCodeByRole: this.options.addVisualMarkers ?? false, // Conservative
+          // Visual markers (role tints/strokes/dashes) are debugging aids and should
+          // stay off unless explicitly opted in.
+          addVisualMarkers: this.options.addVisualMarkers ?? false,
+          colorCodeByRole: false,
           minComponentInstances: this.options.minComponentInstances ?? 3,
           createComponentVariants: false, // Don't replace instances by default
           useAutoLayoutPadding: true,
@@ -770,13 +781,17 @@ export class EnhancedFigmaImporter {
         };
 
         try {
-          await optimizeFigmaTree(mainFrame, this.data.root, optimizationOptions);
+          await optimizeFigmaTree(
+            mainFrame,
+            this.data.root,
+            optimizationOptions,
+          );
           console.log("✅ [OPTIMIZER] Tree optimization complete");
           this.postProgress("Tree optimization complete", 90);
         } catch (optimizationError) {
           console.warn(
             "⚠️ [OPTIMIZER] Tree optimization failed, continuing:",
-            optimizationError
+            optimizationError,
           );
           // Continue without optimization rather than failing the entire import
         }
@@ -812,7 +827,7 @@ export class EnhancedFigmaImporter {
         // This allows dark backgrounds (black) to be preserved
         if (!hasMatchingFill) {
           const hasImageFill = mainFrame.fills.some(
-            (fill) => fill.type === "IMAGE"
+            (fill) => fill.type === "IMAGE",
           );
           if (hasImageFill) {
             // Restore document background color (or white if not specified)
@@ -837,14 +852,14 @@ export class EnhancedFigmaImporter {
                 },
               ];
               console.log(
-                `🛡️ Main frame had image fill, restoring document background color: ${documentBgColor}`
+                `🛡️ Main frame had image fill, restoring document background color: ${documentBgColor}`,
               );
             } else {
               mainFrame.fills = [
                 { type: "SOLID", color: { r: 1, g: 1, b: 1 } },
               ];
               console.log(
-                `🛡️ Main frame had image fill, restoring white solid background (no document color)`
+                `🛡️ Main frame had image fill, restoring white solid background (no document color)`,
               );
             }
           }
@@ -950,7 +965,7 @@ export class EnhancedFigmaImporter {
       console.error("❌ [IMPORT] Stack:", stackTrace);
       console.error(
         "❌ [IMPORT] Nodes created before failure:",
-        this.createdNodes.size
+        this.createdNodes.size,
       );
       console.error("❌ [IMPORT] Failed nodes:", this.failedNodes.length);
 
@@ -964,7 +979,7 @@ export class EnhancedFigmaImporter {
     const elapsed = Date.now() - this.importStartTime;
     if (elapsed > this.options.maxImportDuration) {
       throw new Error(
-        `Import timeout exceeded: ${elapsed}ms > ${this.options.maxImportDuration}ms`
+        `Import timeout exceeded: ${elapsed}ms > ${this.options.maxImportDuration}ms`,
       );
     }
   }
@@ -977,7 +992,7 @@ export class EnhancedFigmaImporter {
    * PHASE 1 OPTIMIZATION: Pre-load fonts with smart fallback and caching
    */
   private async preloadFontsWithSmartFallback(
-    requiredFonts: Set<string>
+    requiredFonts: Set<string>,
   ): Promise<Map<string, FontName>> {
     const fontMap = new Map<string, FontName>();
     const fontPromises: Array<
@@ -1002,7 +1017,7 @@ export class EnhancedFigmaImporter {
           // Use NodeBuilder's font loading with fallbacks
           const loaded = await this.nodeBuilder.loadFontWithFallbacks(
             font.family,
-            font.style
+            font.style,
           );
           return { fontKey, loaded };
         } catch (error) {
@@ -1035,14 +1050,14 @@ export class EnhancedFigmaImporter {
     console.log(`📝 Attempting to load ${requiredFonts.length} fonts`);
 
     const results = await Promise.allSettled(
-      requiredFonts.map((font) => this.loadFontWithValidation(font))
+      requiredFonts.map((font) => this.loadFontWithValidation(font)),
     );
 
     const successful = results.filter((r) => r.status === "fulfilled").length;
     const failed = results.filter((r) => r.status === "rejected").length;
 
     console.log(
-      `✅ Font loading complete: ${successful} succeeded, ${failed} failed`
+      `✅ Font loading complete: ${successful} succeeded, ${failed} failed`,
     );
 
     // Always ensure fallback font is loaded
@@ -1138,7 +1153,7 @@ export class EnhancedFigmaImporter {
 
     if (Array.isArray(node.children)) {
       node.children.forEach((child: any) =>
-        this.extractFontsFromTree(child, fonts)
+        this.extractFontsFromTree(child, fonts),
       );
     }
   }
@@ -1168,7 +1183,7 @@ export class EnhancedFigmaImporter {
         viewport.layoutViewportWidth ||
         viewport.width ||
         this.data.root?.layout?.width,
-      1440
+      1440,
     );
 
     const viewportHeight = ValidationUtils.safeParseFloat(
@@ -1177,12 +1192,12 @@ export class EnhancedFigmaImporter {
         viewport.scrollHeight ||
         viewport.layoutViewportHeight ||
         viewport.height,
-      900
+      900,
     );
 
     const treeHeight = ValidationUtils.safeParseFloat(
       this.data.root?.layout?.height,
-      0
+      0,
     );
 
     const scrollHeight = Math.max(viewportHeight, treeHeight);
@@ -1224,23 +1239,23 @@ export class EnhancedFigmaImporter {
         };
         console.log(
           `🎨 [BACKGROUND] Using document background color: ${documentBgColor} → RGB(${Math.round(
-            parsedColor.r * 255
+            parsedColor.r * 255,
           )}, ${Math.round(parsedColor.g * 255)}, ${Math.round(
-            parsedColor.b * 255
-          )})`
+            parsedColor.b * 255,
+          )})`,
         );
       } else {
         // Fallback to white if parsing fails
         mainFrameFill = { type: "SOLID", color: { r: 1, g: 1, b: 1 } };
         console.warn(
-          `⚠️ [BACKGROUND] Failed to parse document background color: ${documentBgColor}. Using white fallback.`
+          `⚠️ [BACKGROUND] Failed to parse document background color: ${documentBgColor}. Using white fallback.`,
         );
       }
     } else {
       // Default to white if no background color is specified
       mainFrameFill = { type: "SOLID", color: { r: 1, g: 1, b: 1 } };
       console.log(
-        `🎨 [BACKGROUND] No document background color found. Using white default.`
+        `🎨 [BACKGROUND] No document background color found. Using white default.`,
       );
     }
 
@@ -1258,11 +1273,11 @@ export class EnhancedFigmaImporter {
 
   private getNextImportPosition(
     width: number,
-    height: number
+    height: number,
   ): { x: number; y: number } {
     const siblings = figma.currentPage.children.filter(
       (n) =>
-        n.type === "FRAME" || n.type === "COMPONENT" || n.type === "INSTANCE"
+        n.type === "FRAME" || n.type === "COMPONENT" || n.type === "INSTANCE",
     ) as Array<FrameNode | ComponentNode | InstanceNode>;
 
     if (siblings.length === 0) {
@@ -1290,7 +1305,7 @@ export class EnhancedFigmaImporter {
    */
   private collectInteractiveElements(
     node: any,
-    interactiveElements: any[] = []
+    interactiveElements: any[] = [],
   ): void {
     if (!node) return;
 
@@ -1311,7 +1326,7 @@ export class EnhancedFigmaImporter {
    * Create a second frame with all interactive elements for prototyping
    */
   private async createInteractivePrototypeFrame(
-    mainFrame: FrameNode
+    mainFrame: FrameNode,
   ): Promise<FrameNode | null> {
     if (!this.data.root) return null;
 
@@ -1325,7 +1340,7 @@ export class EnhancedFigmaImporter {
     }
 
     console.log(
-      `🎯 Found ${interactiveElements.length} interactive elements for prototype frame`
+      `🎯 Found ${interactiveElements.length} interactive elements for prototype frame`,
     );
 
     // Create the interactive frame
@@ -1404,19 +1419,19 @@ export class EnhancedFigmaImporter {
 
           const elementNode = await this.createSingleNodeRobust(
             isolatedElementData,
-            sectionFrame
+            sectionFrame,
           );
           if (elementNode) {
             // Store original element ID for prototype connections
             this.safeSetPluginData(
               elementNode,
               "originalElementId",
-              elementData.id
+              elementData.id,
             );
             this.safeSetPluginData(
               elementNode,
               "interactionType",
-              elementData.interactionType || "interactive"
+              elementData.interactionType || "interactive",
             );
 
             // Add label showing what type of interaction this is
@@ -1434,7 +1449,7 @@ export class EnhancedFigmaImporter {
         } catch (error) {
           console.warn(
             `⚠️ Failed to create interactive element ${elementData.id}:`,
-            error
+            error,
           );
         }
       }
@@ -1450,7 +1465,7 @@ export class EnhancedFigmaImporter {
       // Add to the same page as main frame
       mainFrame.parent?.appendChild(interactiveFrame);
       console.log(
-        `✅ Created interactive prototype frame with ${interactiveElements.length} elements`
+        `✅ Created interactive prototype frame with ${interactiveElements.length} elements`,
       );
       return interactiveFrame;
     } else {
@@ -1464,7 +1479,7 @@ export class EnhancedFigmaImporter {
    */
   private async setupPrototypeConnections(
     mainFrame: FrameNode,
-    interactiveFrame: FrameNode
+    interactiveFrame: FrameNode,
   ): Promise<void> {
     if (!mainFrame || !interactiveFrame) return;
 
@@ -1506,7 +1521,7 @@ export class EnhancedFigmaImporter {
     const interactiveFrameNodes = findInteractiveNodes(interactiveFrame);
 
     console.log(
-      `🔗 Setting up prototype connections: ${mainInteractiveNodes.length} nodes in main frame, ${interactiveFrameNodes.length} in interactive frame`
+      `🔗 Setting up prototype connections: ${mainInteractiveNodes.length} nodes in main frame, ${interactiveFrameNodes.length} in interactive frame`,
     );
 
     // Create prototype connections
@@ -1525,7 +1540,7 @@ export class EnhancedFigmaImporter {
           // Try to find by original element ID
           for (const interactiveNode of interactiveFrameNodes) {
             const interactiveId = (interactiveNode as any).getPluginData?.(
-              "originalElementId"
+              "originalElementId",
             );
             if (interactiveId === mainNodeId) {
               targetNode = interactiveNode;
@@ -1554,7 +1569,7 @@ export class EnhancedFigmaImporter {
         this.safeSetPluginData(
           mainNode as SceneNode,
           "prototypeTarget",
-          targetNode.id
+          targetNode.id,
         );
         this.safeSetPluginData(
           mainNode as SceneNode,
@@ -1563,7 +1578,7 @@ export class EnhancedFigmaImporter {
             type: "INSTANT",
             duration: 0,
             easing: { type: "EASE_IN_OUT" },
-          })
+          }),
         );
 
         // Set actual prototype connection using Figma API
@@ -1579,7 +1594,7 @@ export class EnhancedFigmaImporter {
             // For non-frame nodes, we'll store the connection info in plugin data
             // Users can manually set up connections in Figma's prototype mode
             console.log(
-              `ℹ️ Node ${mainNode.name} is not a frame/component, storing prototype info in plugin data`
+              `ℹ️ Node ${mainNode.name} is not a frame/component, storing prototype info in plugin data`,
             );
           } else {
             // Set prototype connection for frames/components
@@ -1597,7 +1612,7 @@ export class EnhancedFigmaImporter {
                 ],
               });
               console.log(
-                `✅ Set prototype connection from ${mainNode.name} to ${targetNode.name}`
+                `✅ Set prototype connection from ${mainNode.name} to ${targetNode.name}`,
               );
             }
           }
@@ -1605,7 +1620,7 @@ export class EnhancedFigmaImporter {
           // If setPrototypeData fails, the plugin data will still be available
           console.warn(
             `⚠️ Could not set prototype data directly, stored in plugin data instead:`,
-            error
+            error,
           );
         }
 
@@ -1613,7 +1628,7 @@ export class EnhancedFigmaImporter {
       } catch (error) {
         console.warn(
           `⚠️ Failed to set prototype connection for ${mainNode.name}:`,
-          error
+          error,
         );
       }
     }
@@ -1629,7 +1644,7 @@ export class EnhancedFigmaImporter {
           type: "INSTANT",
           duration: 0,
           easing: { type: "EASE_IN_OUT" },
-        })
+        }),
       );
 
       // Set actual prototype connection from interactive frame back to main frame
@@ -1652,19 +1667,19 @@ export class EnhancedFigmaImporter {
       } catch (error) {
         console.warn(
           "⚠️ Could not set prototype connection from interactive frame:",
-          error
+          error,
         );
       }
     } catch (error) {
       console.warn(
         "⚠️ Failed to set prototype connection from interactive frame:",
-        error
+        error,
       );
     }
   }
 
   private async processNodesWithBatchingRobust(
-    parentFrame: FrameNode
+    parentFrame: FrameNode,
   ): Promise<void> {
     // 🚨 EMERGENCY DIAGNOSTIC LOGGING - Capture complete schema structure
     console.log("\n" + "=".repeat(80));
@@ -1692,7 +1707,7 @@ export class EnhancedFigmaImporter {
         "  .children type:",
         Array.isArray(this.data.root.children)
           ? "Array"
-          : typeof this.data.root.children
+          : typeof this.data.root.children,
       );
       console.log("  .children length:", this.data.root.children?.length);
       if (this.data.root.children?.length > 0) {
@@ -1730,7 +1745,7 @@ export class EnhancedFigmaImporter {
     // BACKWARDS COMPATIBILITY: Support both schema v2 (root) and v1 (tree)
     if (!this.data.root && !this.data.tree) {
       throw new Error(
-        "No root data available (expected 'root' or 'tree' field in schema)"
+        "No root data available (expected 'root' or 'tree' field in schema)",
       );
     }
 
@@ -1741,8 +1756,8 @@ export class EnhancedFigmaImporter {
       throw new Error(
         `CRITICAL: No root node found in schema. ` +
           `Expected 'root' (schema v2) or 'tree' (schema v1), but got: ${Object.keys(
-            this.data || {}
-          )}`
+            this.data || {},
+          )}`,
       );
     }
 
@@ -1759,7 +1774,7 @@ export class EnhancedFigmaImporter {
     // PHASE 1 OPTIMIZATION: Pre-analyze schema for better planning
     const analysis = this.analyzeSchema(rootNode);
     console.log(
-      `🌳 Schema Analysis: ${analysis.totalNodes} nodes, ${analysis.requiredFonts.size} fonts, ${analysis.imageHashes.size} images, depth: ${analysis.depth}`
+      `🌳 Schema Analysis: ${analysis.totalNodes} nodes, ${analysis.requiredFonts.size} fonts, ${analysis.imageHashes.size} images, depth: ${analysis.depth}`,
     );
 
     // CRITICAL CHECK: If analysis found 0 nodes, something is wrong
@@ -1777,7 +1792,7 @@ export class EnhancedFigmaImporter {
       });
 
       console.warn(
-        "⚠️ Proceeding with 0 nodes - this will likely result in blank frame"
+        "⚠️ Proceeding with 0 nodes - this will likely result in blank frame",
       );
     }
 
@@ -1788,17 +1803,17 @@ export class EnhancedFigmaImporter {
 
     // PROFESSIONAL: Prepare layout schema with professional layout intelligence
     console.log(
-      "🏗️ [PROFESSIONAL LAYOUT] Preparing layout schema with professional intelligence..."
+      "🏗️ [PROFESSIONAL LAYOUT] Preparing layout schema with professional intelligence...",
     );
     prepareLayoutSchema(this.data);
     console.log(
-      "✅ [PROFESSIONAL LAYOUT] Layout schema prepared with professional-grade analysis"
+      "✅ [PROFESSIONAL LAYOUT] Layout schema prepared with professional-grade analysis",
     );
 
     // PHASE 1 OPTIMIZATION: Pre-load all fonts upfront (parallel)
     this.postProgress(`Pre-loading ${analysis.requiredFonts.size} fonts...`, 6);
     const fontMap = await this.preloadFontsWithSmartFallback(
-      analysis.requiredFonts
+      analysis.requiredFonts,
     );
     console.log(`✅ Pre-loaded ${fontMap.size} fonts`);
 
@@ -1806,7 +1821,7 @@ export class EnhancedFigmaImporter {
     if (analysis.imageHashes.size > 0) {
       this.postProgress(
         `Pre-resolving ${analysis.imageHashes.size} images...`,
-        8
+        8,
       );
       const imageMap = await this.preResolveImages(analysis.imageHashes);
       console.log(`✅ Pre-resolved ${imageMap.size} images`);
@@ -1835,7 +1850,7 @@ export class EnhancedFigmaImporter {
 
         if (inferenceTime > INFERENCE_TIMEOUT) {
           console.warn(
-            `⚠️ [HIERARCHY] Inference took ${inferenceTime}ms (exceeded ${INFERENCE_TIMEOUT}ms threshold), using original tree for performance`
+            `⚠️ [HIERARCHY] Inference took ${inferenceTime}ms (exceeded ${INFERENCE_TIMEOUT}ms threshold), using original tree for performance`,
           );
           treeToBuild = this.data.root;
         } else {
@@ -1847,7 +1862,7 @@ export class EnhancedFigmaImporter {
           // Generate and print quality report
           const report = generateTreeQualityReport(
             inferredTree,
-            analysis.totalNodes
+            analysis.totalNodes,
           );
           printTreeQualityReport(report);
 
@@ -1856,23 +1871,23 @@ export class EnhancedFigmaImporter {
             const debugArtifact = exportDebugArtifact(inferredTree, report);
             console.log(
               "📊 [HIERARCHY] Debug artifact (first 1000 chars):",
-              debugArtifact.substring(0, 1000)
+              debugArtifact.substring(0, 1000),
             );
             // Store in plugin data for potential download
             figma.root.setPluginData(
               "hierarchy-inference-debug",
-              debugArtifact
+              debugArtifact,
             );
           }
 
           console.log(
-            `✅ [HIERARCHY] Hierarchy inference complete (${inferenceTime}ms)`
+            `✅ [HIERARCHY] Hierarchy inference complete (${inferenceTime}ms)`,
           );
         }
       } catch (error) {
         const errorMsg = error instanceof Error ? error.message : String(error);
         console.error(
-          `❌ [HIERARCHY] Hierarchy inference failed, falling back to original tree: ${errorMsg}`
+          `❌ [HIERARCHY] Hierarchy inference failed, falling back to original tree: ${errorMsg}`,
         );
         if (error instanceof Error && error.stack) {
           console.error("Stack trace:", error.stack);
@@ -1882,7 +1897,7 @@ export class EnhancedFigmaImporter {
       }
     } else {
       console.log(
-        "⏭️ [HIERARCHY] Hierarchy inference disabled (useHierarchyInference=false)"
+        "⏭️ [HIERARCHY] Hierarchy inference disabled (useHierarchyInference=false)",
       );
     }
 
@@ -1892,7 +1907,7 @@ export class EnhancedFigmaImporter {
     const buildHierarchy = async (
       nodeData: any,
       parent: FrameNode | SceneNode,
-      options: { batchSize?: number } = {}
+      options: { batchSize?: number } = {},
     ): Promise<SceneNode | null> => {
       const batchSize = options.batchSize || 100; // Increased from 50 for faster import of large pages
 
@@ -1903,15 +1918,20 @@ export class EnhancedFigmaImporter {
           nodeData,
           "Validation failed",
           null,
-          NodeFailureReason.FAIL_VALIDATION
+          NodeFailureReason.FAIL_VALIDATION,
         );
+        return null;
+      }
+
+      if (this.shouldSkipPathologicalOverlay(validated)) {
+        this.skippedPathologicalNodeIds.add(validated.id);
         return null;
       }
 
       try {
         const figmaNode = await this.createSingleNodeRobust(
           validated,
-          parent as FrameNode
+          parent as FrameNode,
         );
 
         if (!figmaNode) {
@@ -1919,7 +1939,7 @@ export class EnhancedFigmaImporter {
             validated,
             "Node creation returned null",
             null,
-            NodeFailureReason.FAIL_NODE_CREATION_NULL
+            NodeFailureReason.FAIL_NODE_CREATION_NULL,
           );
           return null;
         }
@@ -1938,7 +1958,7 @@ export class EnhancedFigmaImporter {
         if (this.processedNodeCount % 50 === 0) {
           this.postProgress(
             `Created ${this.processedNodeCount}/${analysis.totalNodes} elements...`,
-            progress
+            progress,
           );
         }
 
@@ -1948,7 +1968,7 @@ export class EnhancedFigmaImporter {
           await buildHierarchy(
             validated.pseudoElements.before,
             figmaNode,
-            options
+            options,
           );
         }
 
@@ -1963,7 +1983,7 @@ export class EnhancedFigmaImporter {
           for (let i = 0; i < sortedChildren.length; i += batchSize) {
             const batch = sortedChildren.slice(i, i + batchSize);
             const batchPromises = batch.map((child) =>
-              buildHierarchy(child, figmaNode, options)
+              buildHierarchy(child, figmaNode, options),
             );
 
             // Use Promise.allSettled to continue even if some fail
@@ -1975,7 +1995,7 @@ export class EnhancedFigmaImporter {
               console.warn(
                 `⚠️ ${failures.length} nodes failed in batch ${
                   Math.floor(i / batchSize) + 1
-                }`
+                }`,
               );
             }
           }
@@ -1985,7 +2005,7 @@ export class EnhancedFigmaImporter {
           await buildHierarchy(
             validated.pseudoElements.after,
             figmaNode,
-            options
+            options,
           );
         }
 
@@ -1995,7 +2015,7 @@ export class EnhancedFigmaImporter {
           validated,
           error instanceof Error ? error.message : "Unknown error",
           error instanceof Error ? error.stack : undefined,
-          NodeFailureReason.FAIL_UNKNOWN_EXCEPTION
+          NodeFailureReason.FAIL_UNKNOWN_EXCEPTION,
         );
         return null;
       }
@@ -2009,14 +2029,14 @@ export class EnhancedFigmaImporter {
     if (treeToBuild.htmlTag === "html") {
       console.log("🔄 Root is <html>, finding <body> child...");
       const bodyChild = treeToBuild.children?.find(
-        (child: any) => child.htmlTag === "body"
+        (child: any) => child.htmlTag === "body",
       );
       if (bodyChild) {
         console.log("✅ Found <body> child, processing from there");
         bodyNode = bodyChild;
       } else {
         console.warn(
-          "⚠️ No <body> child found in <html> root, processing html children directly"
+          "⚠️ No <body> child found in <html> root, processing html children directly",
         );
       }
     }
@@ -2029,7 +2049,7 @@ export class EnhancedFigmaImporter {
       console.log(
         `🔄 Processing ${bodyNode.children.length} children from <${
           bodyNode.htmlTag || bodyNode.name
-        }>`
+        }>`,
       );
 
       // CRITICAL FIX: Check if first child is a full-page container with dark background
@@ -2046,7 +2066,7 @@ export class EnhancedFigmaImporter {
         const isHeroSection =
           firstChild.name?.toLowerCase().includes("hero") ||
           firstChild.cssClasses?.some((cls: string) =>
-            /hero|banner|main.*section/i.test(cls)
+            /hero|banner|main.*section/i.test(cls),
           ) ||
           (firstChildLayout &&
             firstChildLayout.y < 500 && // Near top of page
@@ -2071,7 +2091,7 @@ export class EnhancedFigmaImporter {
         // CRITICAL FIX: Don't clear fills from hero sections or sections with images
         // Hero sections often have intentional backgrounds (images, gradients, dark themes)
         const hasImageFill = firstChild.fills?.some(
-          (fill: any) => fill.type === "IMAGE" || fill.type === "GRADIENT"
+          (fill: any) => fill.type === "IMAGE" || fill.type === "GRADIENT",
         );
         const hasImageHash = !!firstChild.imageHash;
 
@@ -2094,13 +2114,13 @@ export class EnhancedFigmaImporter {
             console.log(
               `✅ [THEME] Preserving dark background on ${
                 firstChild.name || firstChild.id
-              }`
+              }`,
             );
           } else if (isHeroSection) {
             console.log(
               `✅ [HERO] Preserving hero section fills: ${
                 firstChild.name || firstChild.id
-              }`
+              }`,
             );
           }
         }
@@ -2109,18 +2129,19 @@ export class EnhancedFigmaImporter {
         let successCount = 0;
         let failCount = 0;
         console.log(
-          `[DEBUG] Building ${bodyNode.children.length} child nodes...`
+          `[DEBUG] Building ${bodyNode.children.length} child nodes...`,
         );
 
-        // FIDELITY FIX: Sort children by z-index before building
-        const sortedChildren = this.sortChildrenByStackingContext(
-          bodyNode.children || []
-        );
-
-        for (const child of sortedChildren) {
+        // CRITICAL: Keep original DOM order for top-level body children.
+        // Sorting by stacking context here can pull overlays/positioned layers above
+        // core content and regress visual fidelity.
+        const orderedChildren = bodyNode.children || [];
+        for (const child of orderedChildren) {
           const result = await buildHierarchy(child, parentFrame);
           if (result) {
             successCount++;
+          } else if (this.skippedPathologicalNodeIds.has(child.id)) {
+            continue;
           } else {
             failCount++;
             console.error(`❌ [CRITICAL] Failed to build child node:`, {
@@ -2134,7 +2155,7 @@ export class EnhancedFigmaImporter {
         }
 
         console.log(
-          `[DEBUG] Build results: ${successCount} success, ${failCount} failed out of ${bodyNode.children.length} total`
+          `[DEBUG] Build results: ${successCount} success, ${failCount} failed out of ${bodyNode.children.length} total`,
         );
 
         // GRACEFUL FAILURE: Don't throw - allow partial imports to persist for validation
@@ -2142,10 +2163,10 @@ export class EnhancedFigmaImporter {
           console.error(
             `❌ [CRITICAL] All ${bodyNode.children.length} child nodes failed to build. ` +
               `This will result in a blank white frame. Check console above for specific validation/creation errors. ` +
-              `Failed nodes tracked in this.failedNodes (${this.failedNodes.length} total).`
+              `Failed nodes tracked in this.failedNodes (${this.failedNodes.length} total).`,
           );
           console.warn(
-            `⚠️ [GRACEFUL] Continuing import to preserve partial results for debugging`
+            `⚠️ [GRACEFUL] Continuing import to preserve partial results for debugging`,
           );
         }
       } else {
@@ -2160,13 +2181,13 @@ export class EnhancedFigmaImporter {
           });
           // GRACEFUL FAILURE: Don't throw - allow partial imports to persist for validation
           console.warn(
-            `⚠️ [GRACEFUL] Continuing import despite root bodyNode failure`
+            `⚠️ [GRACEFUL] Continuing import despite root bodyNode failure`,
           );
         }
       }
 
       console.log(
-        `✅ Node processing complete: ${this.processedNodeCount} created, ${this.failedNodes.length} failed`
+        `✅ Node processing complete: ${this.processedNodeCount} created, ${this.failedNodes.length} failed, ${this.skippedPathologicalNodeIds.size} skipped outliers`,
       );
     } else {
       // Not a body/html node, process the tree normally
@@ -2181,12 +2202,12 @@ export class EnhancedFigmaImporter {
         });
         // GRACEFUL FAILURE: Don't throw - allow partial imports to persist for validation
         console.warn(
-          `⚠️ [GRACEFUL] Continuing import despite root tree node failure`
+          `⚠️ [GRACEFUL] Continuing import despite root tree node failure`,
         );
       }
 
       console.log(
-        `✅ Node processing complete: ${this.processedNodeCount} created, ${this.failedNodes.length} failed`
+        `✅ Node processing complete: ${this.processedNodeCount} created, ${this.failedNodes.length} failed, ${this.skippedPathologicalNodeIds.size} skipped outliers`,
       );
     }
   }
@@ -2207,11 +2228,11 @@ export class EnhancedFigmaImporter {
         const b = bWrap.child;
         const zIndexA = ValidationUtils.safeParseFloat(
           a.zIndex || a.layoutContext?.zIndex,
-          0
+          0,
         );
         const zIndexB = ValidationUtils.safeParseFloat(
           b.zIndex || b.layoutContext?.zIndex,
-          0
+          0,
         );
 
         // RULE 6.1: Consider stacking context markers
@@ -2229,7 +2250,7 @@ export class EnhancedFigmaImporter {
         const getWeight = (
           zIndex: number,
           isPositioned: boolean,
-          hasStacking: boolean
+          hasStacking: boolean,
         ) => {
           if (zIndex < 0) return zIndex;
           if (zIndex > 0) return zIndex;
@@ -2253,7 +2274,7 @@ export class EnhancedFigmaImporter {
 
   private async createSingleNodeRobust(
     nodeData: ValidatedNodeData,
-    parent: FrameNode
+    parent: FrameNode,
   ): Promise<SceneNode | null> {
     // Create node via NodeBuilder
     const figmaNode = await this.nodeBuilder.createNode(nodeData);
@@ -2269,7 +2290,7 @@ export class EnhancedFigmaImporter {
           hasRect: !!nodeData.rect,
           hasStyles: !!nodeData.styles,
           nodeKeys: Object.keys(nodeData),
-        }
+        },
       );
       return null;
     }
@@ -2302,7 +2323,7 @@ export class EnhancedFigmaImporter {
           // ENHANCED: PRESERVE DARK MODE
           // Do NOT strip backgrounds from body/html. If they are dark, we want them!
           console.log(
-            `  ✅ [THEME] Preserving ${bodyFills.length} fill(s) on ${nodeData.htmlTag} element (Dark Mode support)`
+            `  ✅ [THEME] Preserving ${bodyFills.length} fill(s) on ${nodeData.htmlTag} element (Dark Mode support)`,
           );
           // (figmaNode as any).fills = []; // DISABLED
         }
@@ -2363,11 +2384,11 @@ export class EnhancedFigmaImporter {
             if (parentParent && "x" in parentParent && "y" in parentParent) {
               const parentParentAbsX = ValidationUtils.safeParseFloat(
                 parentParent.getPluginData("absoluteX") || "0",
-                0
+                0,
               );
               const parentParentAbsY = ValidationUtils.safeParseFloat(
                 parentParent.getPluginData("absoluteY") || "0",
-                0
+                0,
               );
               const absX = parentParentAbsX + parent.x;
               const absY = parentParentAbsY + parent.y;
@@ -2408,6 +2429,11 @@ export class EnhancedFigmaImporter {
       parent.appendChild(figmaNode);
     }
 
+    // NEW: Apply modern sizing properties AFTER appending, because they depend on the parent's AutoLayout state
+    if (this.options.applyAutoLayout !== false) {
+      this.applyModernSizingProperties(figmaNode, nodeData, parent);
+    }
+
     // CRITICAL FIX: Set position AFTER appending to parent AND validate coordinates
     // This ensures the position is set in the correct coordinate system
     if (!parentHasAutoLayout) {
@@ -2419,7 +2445,7 @@ export class EnhancedFigmaImporter {
       figmaNode.y = validY;
 
       console.log(
-        `📍 [POSITION] Node "${nodeData.name}" positioned at (${validX}, ${validY})`
+        `📍 [POSITION] Node "${nodeData.name}" positioned at (${validX}, ${validY})`,
       );
 
       // Store absolute coordinates for verification
@@ -2431,12 +2457,12 @@ export class EnhancedFigmaImporter {
       this.safeSetPluginData(
         figmaNode,
         "originalX",
-        String(position.absoluteX)
+        String(position.absoluteX),
       );
       this.safeSetPluginData(
         figmaNode,
         "originalY",
-        String(position.absoluteY)
+        String(position.absoluteY),
       );
     }
 
@@ -2448,7 +2474,7 @@ export class EnhancedFigmaImporter {
 
   private calculateNodePosition(
     nodeData: ValidatedNodeData,
-    parent: FrameNode
+    parent: FrameNode,
   ): { x: number; y: number; absoluteX: number; absoluteY: number } {
     // PIXEL-PERFECT POSITION CALCULATION v2.0
     // Fixes coordinate system mismatches and Auto Layout positioning issues
@@ -2502,7 +2528,7 @@ export class EnhancedFigmaImporter {
       relativeY = absY - parentAbsY;
 
       console.log(
-        `🔧 [FIXED BUG] ${cssPosition} element "${nodeData.name}": abs(${absX}, ${absY}) - parent(${parentAbsX}, ${parentAbsY}) = rel(${relativeX}, ${relativeY})`
+        `🔧 [FIXED BUG] ${cssPosition} element "${nodeData.name}": abs(${absX}, ${absY}) - parent(${parentAbsX}, ${parentAbsY}) = rel(${relativeX}, ${relativeY})`,
       );
     } else if (parentHasAutoLayout) {
       // CRITICAL FIX: Don't override positions for manually positioned elements within Auto Layout containers
@@ -2521,7 +2547,7 @@ export class EnhancedFigmaImporter {
         relativeY = absY - parentAbsY;
 
         console.log(
-          `📍 [MANUAL IN AUTO] "${nodeData.name}" manually positioned in Auto Layout parent: (${relativeX}, ${relativeY})`
+          `📍 [MANUAL IN AUTO] "${nodeData.name}" manually positioned in Auto Layout parent: (${relativeX}, ${relativeY})`,
         );
       } else {
         // True Auto Layout child: let layout handle positioning
@@ -2529,7 +2555,7 @@ export class EnhancedFigmaImporter {
         relativeY = 0;
 
         console.log(
-          `🔄 [AUTO LAYOUT] Child "${nodeData.name}" in Auto Layout parent - position managed by layout`
+          `🔄 [AUTO LAYOUT] Child "${nodeData.name}" in Auto Layout parent - position managed by layout`,
         );
       }
     } else if (
@@ -2539,11 +2565,11 @@ export class EnhancedFigmaImporter {
       // Use pre-calculated relative positions, but validate against absolute coordinates
       const preCalcRelX = ValidationUtils.safeParseFloat(
         nodeData.layout.relativeX,
-        0
+        0,
       );
       const preCalcRelY = ValidationUtils.safeParseFloat(
         nodeData.layout.relativeY,
-        0
+        0,
       );
 
       // Validate pre-calculated relative position against absolute coordinates
@@ -2561,7 +2587,7 @@ export class EnhancedFigmaImporter {
         relativeY = calculatedRelY;
 
         console.log(
-          `⚠️ [POSITION FIX] "${nodeData.name}": Pre-calc rel(${preCalcRelX}, ${preCalcRelY}) differs from calc rel(${calculatedRelX}, ${calculatedRelY}) by (${xDiff}, ${yDiff})px. Using calculated position.`
+          `⚠️ [POSITION FIX] "${nodeData.name}": Pre-calc rel(${preCalcRelX}, ${preCalcRelY}) differs from calc rel(${calculatedRelX}, ${calculatedRelY}) by (${xDiff}, ${yDiff})px. Using calculated position.`,
         );
       } else {
         // Pre-calculated position is reasonable, use it
@@ -2569,7 +2595,7 @@ export class EnhancedFigmaImporter {
         relativeY = preCalcRelY;
 
         console.log(
-          `📐 [RELATIVE] Pre-calc position for "${nodeData.name}": (${relativeX}, ${relativeY})`
+          `📐 [RELATIVE] Pre-calc position for "${nodeData.name}": (${relativeX}, ${relativeY})`,
         );
       }
     } else {
@@ -2594,19 +2620,19 @@ export class EnhancedFigmaImporter {
         if (absY < scrollOffset.top && relativeY < 0) {
           relativeY = absY; // Use absolute position instead (REMOVED incorrect scaleFactor)
           console.log(
-            `📜 [SCROLL FIX] Top-level element "${nodeData.name}" scroll correction: ${absY} → ${relativeY}`
+            `📜 [SCROLL FIX] Top-level element "${nodeData.name}" scroll correction: ${absY} → ${relativeY}`,
           );
         }
         if (absX < scrollOffset.left && relativeX < 0) {
           relativeX = absX; // Use absolute position instead (REMOVED incorrect scaleFactor)
           console.log(
-            `📜 [SCROLL FIX] Top-level element "${nodeData.name}" scroll correction: ${absX} → ${relativeX}`
+            `📜 [SCROLL FIX] Top-level element "${nodeData.name}" scroll correction: ${absX} → ${relativeX}`,
           );
         }
       }
 
       console.log(
-        `🧮 [CALC] Position for "${nodeData.name}": abs(${absX}, ${absY}) - parent(${parentAbsX}, ${parentAbsY}) = rel(${relativeX}, ${relativeY})`
+        `🧮 [CALC] Position for "${nodeData.name}": abs(${absX}, ${absY}) - parent(${parentAbsX}, ${parentAbsY}) = rel(${relativeX}, ${relativeY})`,
       );
     }
 
@@ -2618,13 +2644,13 @@ export class EnhancedFigmaImporter {
     const isHeroElement =
       nodeData.name?.toLowerCase().includes("hero") ||
       nodeData.cssClasses?.some((cls: string) =>
-        /hero|banner|navbar|header/i.test(cls)
+        /hero|banner|navbar|header/i.test(cls),
       ) ||
       (absY < 100 && (nodeData.layout?.height || 0) > 200);
 
     if (isHeroElement && relativeY < 0 && !isSpeciallyPositioned) {
       console.log(
-        `🦸 [HERO FIX] Hero element "${nodeData.name}" had negative Y (${relativeY}), correcting using absolute Y: ${absY}`
+        `🦸 [HERO FIX] Hero element "${nodeData.name}" had negative Y (${relativeY}), correcting using absolute Y: ${absY}`,
       );
       relativeY = Math.max(0, absY);
     }
@@ -2633,8 +2659,8 @@ export class EnhancedFigmaImporter {
     if (this.options?.enableDebugMode) {
       console.log(
         `✅ [FINAL POSITION] "${nodeData.name}": (${relativeX.toFixed(
-          1
-        )}, ${relativeY.toFixed(1)}) | absolute: (${absX}, ${absY})`
+          1,
+        )}, ${relativeY.toFixed(1)}) | absolute: (${absX}, ${absY})`,
       );
     }
 
@@ -2648,7 +2674,7 @@ export class EnhancedFigmaImporter {
 
   private applyNodeMetadata(
     node: SceneNode,
-    nodeData: ValidatedNodeData
+    nodeData: ValidatedNodeData,
   ): void {
     // Store absolute coordinates
     const absX = nodeData.absoluteLayout?.left ?? nodeData.layout?.x ?? 0;
@@ -2673,7 +2699,7 @@ export class EnhancedFigmaImporter {
       this.safeSetPluginData(
         node,
         "mlConfidence",
-        String(nodeData.mlConfidence)
+        String(nodeData.mlConfidence),
       );
 
       if (
@@ -2691,7 +2717,7 @@ export class EnhancedFigmaImporter {
         this.safeSetPluginData(
           node,
           "suggestedComponentType",
-          nodeData.mlUIType
+          nodeData.mlUIType,
         );
       }
     }
@@ -2699,7 +2725,7 @@ export class EnhancedFigmaImporter {
 
   private async applyAutoLayoutRobust(
     node: SceneNode,
-    nodeData: ValidatedNodeData
+    nodeData: ValidatedNodeData,
   ): Promise<void> {
     if (!("layoutMode" in node)) return;
 
@@ -2754,22 +2780,22 @@ export class EnhancedFigmaImporter {
       // Spacing
       const itemSpacing = ValidationUtils.safeParseFloat(
         nodeData.autoLayout?.itemSpacing ?? nodeData.itemSpacing,
-        0
+        0,
       );
       frame.itemSpacing = Math.max(0, itemSpacing);
 
       // Padding
       frame.paddingLeft = this.clampPadding(
-        nodeData.autoLayout?.paddingLeft ?? nodeData.paddingLeft
+        nodeData.autoLayout?.paddingLeft ?? nodeData.paddingLeft,
       );
       frame.paddingRight = this.clampPadding(
-        nodeData.autoLayout?.paddingRight ?? nodeData.paddingRight
+        nodeData.autoLayout?.paddingRight ?? nodeData.paddingRight,
       );
       frame.paddingTop = this.clampPadding(
-        nodeData.autoLayout?.paddingTop ?? nodeData.paddingTop
+        nodeData.autoLayout?.paddingTop ?? nodeData.paddingTop,
       );
       frame.paddingBottom = this.clampPadding(
-        nodeData.autoLayout?.paddingBottom ?? nodeData.paddingBottom
+        nodeData.autoLayout?.paddingBottom ?? nodeData.paddingBottom,
       );
 
       // Wrap mode
@@ -2779,7 +2805,7 @@ export class EnhancedFigmaImporter {
         const counterAxisSpacing = ValidationUtils.safeParseFloat(
           nodeData.autoLayout?.counterAxisSpacing ??
             nodeData.counterAxisSpacing,
-          0
+          0,
         );
         frame.counterAxisSpacing = Math.max(0, counterAxisSpacing);
       }
@@ -2792,7 +2818,7 @@ export class EnhancedFigmaImporter {
 
   private applyFlexChildProperties(
     node: SceneNode,
-    nodeData: ValidatedNodeData
+    nodeData: ValidatedNodeData,
   ): void {
     if ("layoutGrow" in node && nodeData.layoutGrow !== undefined) {
       const layoutGrow = ValidationUtils.safeParseFloat(nodeData.layoutGrow, 0);
@@ -2814,6 +2840,85 @@ export class EnhancedFigmaImporter {
     }
   }
 
+  private applyModernSizingProperties(
+    node: SceneNode,
+    nodeData: ValidatedNodeData,
+    parent: FrameNode,
+  ): void {
+    const isParentAutoLayout =
+      "layoutMode" in parent &&
+      parent.layoutMode !== "NONE" &&
+      parent.layoutMode !== "GRID";
+
+    // Only apply FILL/HUG logic if the node supports sizing properties
+    if (!("layoutSizingHorizontal" in node)) return;
+
+    let horizontalSizing: "FIXED" | "HUG" | "FILL" = "HUG";
+    let verticalSizing: "FIXED" | "HUG" | "FILL" = "HUG";
+
+    const display =
+      nodeData.display ||
+      nodeData.evidence?.display ||
+      nodeData.layoutContext?.display ||
+      "";
+    const tag = nodeData.htmlTag?.toLowerCase() || "";
+
+    // Determine if it should stretch based on block-level nature
+    const isBlockLevel =
+      display === "block" ||
+      display === "flex" ||
+      display === "grid" ||
+      tag === "div" ||
+      tag === "section" ||
+      tag === "nav" ||
+      tag === "header" ||
+      tag === "footer" ||
+      tag === "main" ||
+      tag === "article" ||
+      tag === "p" ||
+      tag === "h1" ||
+      tag === "h2" ||
+      tag === "h3" ||
+      tag === "h4" ||
+      tag === "h5" ||
+      tag === "h6";
+
+    // Does it have a fixed width? (We'll assume '100%' should fill, while specific pixels shouldn't) Let's assume block fills by default in flex columns unless proven otherwise.
+    const isInline = display === "inline" || display === "inline-block";
+
+    if (isParentAutoLayout && parent.layoutMode === "VERTICAL") {
+      if (isBlockLevel && !isInline) {
+        // Block elements stretch horizontally in a vertical flow
+        horizontalSizing = "FILL";
+      }
+    }
+
+    // Check if the node itself is an AutoLayout container
+    const isAutoLayout = "layoutMode" in node && node.layoutMode !== "NONE";
+
+    try {
+      if (isParentAutoLayout) {
+        // Child of AL
+        (node as any).layoutSizingHorizontal = horizontalSizing;
+        // Vertically we hug content by default, unless instructed otherwise
+        (node as any).layoutSizingVertical = verticalSizing;
+
+        console.log(
+          `📏 [SIZING] Applied horizontal sizing '${horizontalSizing}' to '${nodeData.name}' (${tag}, display: ${display}) under VERTICAL AutoLayout`,
+        );
+      } else if (isAutoLayout) {
+        // Root AL frame or AL inside absolute container
+        (node as any).layoutSizingHorizontal = "HUG";
+        (node as any).layoutSizingVertical = "HUG";
+      }
+    } catch (e) {
+      console.warn(
+        `[SIZING] Error setting sizing properties on '${nodeData.name}':`,
+        e,
+      );
+    }
+  }
+
   private clampPadding(value: number | undefined | null): number {
     if (value === undefined || value === null) return 0;
     const parsed = ValidationUtils.safeParseFloat(value, 0);
@@ -2832,7 +2937,7 @@ export class EnhancedFigmaImporter {
     nodeData: any,
     errorMessage: string,
     stack: string | undefined | null,
-    reasonCode: NodeFailureReason = NodeFailureReason.FAIL_UNKNOWN_EXCEPTION
+    reasonCode: NodeFailureReason = NodeFailureReason.FAIL_UNKNOWN_EXCEPTION,
   ): void {
     this.failedNodes.push({
       id: nodeData.id || "unknown",
@@ -2862,10 +2967,11 @@ export class EnhancedFigmaImporter {
    * PHASE 1 OPTIMIZATION: Pre-resolve all images upfront in parallel
    */
   private async preResolveImages(
-    imageHashes: Set<string>
+    imageHashes: Set<string>,
   ): Promise<Map<string, Paint>> {
     const imageMap = new Map<string, Paint>();
     const hashArray = Array.from(imageHashes);
+    let unresolvedCount = 0;
 
     if (hashArray.length === 0) {
       return imageMap;
@@ -2881,32 +2987,24 @@ export class EnhancedFigmaImporter {
         try {
           const fill = { imageHash: hash, type: "IMAGE" as const };
           const paint = await this.nodeBuilder.resolveImagePaint(fill);
+          if (!paint || paint.type !== "IMAGE") {
+            // Do not cache placeholder/solid fallback paints from pre-resolve.
+            // They can block successful resolution later when full fill context is available.
+            return { hash, paint: null as Paint | null };
+          }
           return { hash, paint };
         } catch (error) {
           console.warn(`⚠️ Failed to resolve image ${hash}:`, error);
-          // Return a placeholder solid fill
-          return {
-            hash,
-            paint: {
-              type: "SOLID",
-              color: { r: 1, g: 0.5, b: 0.5 },
-              opacity: 0.7,
-            } as SolidPaint,
-          };
+          return { hash, paint: null as Paint | null };
         }
       });
 
       const results = await Promise.allSettled(batchPromises);
       results.forEach((result, idx) => {
-        if (result.status === "fulfilled") {
+        if (result.status === "fulfilled" && result.value.paint) {
           imageMap.set(batch[idx], result.value.paint);
         } else {
-          // Fallback to placeholder on error
-          imageMap.set(batch[idx], {
-            type: "SOLID",
-            color: { r: 1, g: 0.5, b: 0.5 },
-            opacity: 0.7,
-          } as SolidPaint);
+          unresolvedCount++;
         }
       });
 
@@ -2916,7 +3014,9 @@ export class EnhancedFigmaImporter {
       }
     }
 
-    console.log(`✅ Pre-resolved ${imageMap.size}/${hashArray.length} images`);
+    console.log(
+      `✅ Pre-resolved ${imageMap.size}/${hashArray.length} images (${unresolvedCount} unresolved)`,
+    );
     return imageMap;
   }
 
@@ -2934,7 +3034,7 @@ export class EnhancedFigmaImporter {
     }
 
     console.log(
-      `📸 Preloading ${imageNodes.length} images (${assetImageHashes.size} from asset registry)`
+      `📸 Preloading ${imageNodes.length} images (${assetImageHashes.size} from asset registry)`,
     );
 
     const batches = this.chunkArray(imageNodes, this.options.maxBatchSize);
@@ -2942,11 +3042,11 @@ export class EnhancedFigmaImporter {
     for (let i = 0; i < batches.length; i++) {
       this.postProgress(
         `Processing image batch ${i + 1}/${batches.length}...`,
-        15 + (i / batches.length) * 15
+        15 + (i / batches.length) * 15,
       );
 
       const batchPromises = batches[i].map((node) =>
-        this.preloadImageRobust(node)
+        this.preloadImageRobust(node),
       );
       const results = await Promise.allSettled(batchPromises);
 
@@ -2954,7 +3054,7 @@ export class EnhancedFigmaImporter {
       const failures = results.filter((r) => r.status === "rejected");
       if (failures.length > 0) {
         console.warn(
-          `⚠️ ${failures.length} images failed to preload in batch ${i + 1}`
+          `⚠️ ${failures.length} images failed to preload in batch ${i + 1}`,
         );
       }
 
@@ -2964,7 +3064,7 @@ export class EnhancedFigmaImporter {
 
   private async preloadImageRobust(
     nodeData: any,
-    attempt: number = 0
+    attempt: number = 0,
   ): Promise<ImageCreationResult> {
     const startTime = Date.now();
     const result: ImageCreationResult = {
@@ -2996,18 +3096,19 @@ export class EnhancedFigmaImporter {
 
         // Deterministic fuzzy matching: only accept suffix matches when unique.
         const candidates = allKeys.filter(
-          (key) => key.endsWith(hashSuffix) || imageHash.endsWith(key.slice(-8))
+          (key) =>
+            key.endsWith(hashSuffix) || imageHash.endsWith(key.slice(-8)),
         );
         if (candidates.length === 1) {
           const key = candidates[0];
           console.log(
-            `  🔍 Fuzzy matching image hash (unique candidate): ${key} for ${imageHash}`
+            `  🔍 Fuzzy matching image hash (unique candidate): ${key} for ${imageHash}`,
           );
           imageAsset = this.data.assets.images[key];
           // Note: Don't cache here - wait until Figma image is actually created below
         } else if (candidates.length > 1) {
           console.warn(
-            `  ⚠️ Ambiguous fuzzy image hash match for ${imageHash} (${candidates.length} candidates) - skipping fuzzy mapping to avoid wrong images`
+            `  ⚠️ Ambiguous fuzzy image hash match for ${imageHash} (${candidates.length} candidates) - skipping fuzzy mapping to avoid wrong images`,
           );
         }
 
@@ -3017,7 +3118,7 @@ export class EnhancedFigmaImporter {
           for (const key of allKeys) {
             if (key.toLowerCase() === lowerHash) {
               console.log(
-                `  🔍 Case-insensitive match: ${key} for ${imageHash}`
+                `  🔍 Case-insensitive match: ${key} for ${imageHash}`,
               );
               imageAsset = this.data.assets.images[key];
               if (imageAsset) {
@@ -3031,7 +3132,7 @@ export class EnhancedFigmaImporter {
       if (!imageAsset) {
         console.error(
           `❌ Image asset not found: ${imageHash}. Available keys:`,
-          Object.keys(this.data.assets?.images || {}).slice(0, 10)
+          Object.keys(this.data.assets?.images || {}).slice(0, 10),
         );
         throw new Error(`Image asset not found: ${imageHash}`);
       }
@@ -3063,7 +3164,7 @@ export class EnhancedFigmaImporter {
         const normalized = ValidationUtils.normalizeBase64Payload(base64Data);
         if (!ValidationUtils.validateBase64(normalized)) {
           console.warn(
-            `⚠️ Invalid base64 for image ${imageHash}, will try URL fallback if available`
+            `⚠️ Invalid base64 for image ${imageHash}, will try URL fallback if available`,
           );
         } else {
           try {
@@ -3075,7 +3176,7 @@ export class EnhancedFigmaImporter {
           } catch (decodeError) {
             console.warn(
               `⚠️ base64Decode failed for ${imageHash}, will try URL fallback if available`,
-              decodeError
+              decodeError,
             );
           }
         }
@@ -3101,14 +3202,14 @@ export class EnhancedFigmaImporter {
           imageBytes = isWebp
             ? await this.transcodeWebpWithRetry(
                 this.uint8ToBase64(fetched.bytes),
-                2
+                2,
               )
             : isAvif
-            ? await requestImageTranscode(
-                this.uint8ToBase64(fetched.bytes),
-                "image/avif"
-              )
-            : fetched.bytes;
+              ? await requestImageTranscode(
+                  this.uint8ToBase64(fetched.bytes),
+                  "image/avif",
+                )
+              : fetched.bytes;
         }
       }
 
@@ -3116,7 +3217,7 @@ export class EnhancedFigmaImporter {
         throw new Error(
           urlCandidate
             ? `No usable image bytes for ${imageHash} (base64 invalid and URL fetch skipped/failed)`
-            : `No usable image bytes for ${imageHash} (missing/invalid base64 and no URL)`
+            : `No usable image bytes for ${imageHash} (missing/invalid base64 and no URL)`,
         );
       }
       const figmaImage = figma.createImage(imageBytes);
@@ -3140,7 +3241,7 @@ export class EnhancedFigmaImporter {
 
       console.warn(
         `❌ Failed to preload image after ${attempt + 1} attempts:`,
-        result.error
+        result.error,
       );
     } finally {
       result.processingTime = Date.now() - startTime;
@@ -3174,7 +3275,7 @@ export class EnhancedFigmaImporter {
 
   private async fetchImageBytesRobust(
     url: string,
-    timeoutMs = 20000
+    timeoutMs = 20000,
   ): Promise<{ bytes: Uint8Array; contentType?: string }> {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
@@ -3232,8 +3333,8 @@ export class EnhancedFigmaImporter {
       chunks.push(
         String.fromCharCode.apply(
           null,
-          Array.from(bytes.subarray(i, i + CHUNK_SIZE))
-        )
+          Array.from(bytes.subarray(i, i + CHUNK_SIZE)),
+        ),
       );
     }
     if (typeof btoa === "function") {
@@ -3244,7 +3345,7 @@ export class EnhancedFigmaImporter {
 
   private async transcodeWebpWithRetry(
     base64: string,
-    retries: number
+    retries: number,
   ): Promise<Uint8Array> {
     let lastError: any;
 
@@ -3258,7 +3359,7 @@ export class EnhancedFigmaImporter {
       } catch (error) {
         lastError = error;
         await new Promise((resolve) =>
-          setTimeout(resolve, 200 * (attempt + 1))
+          setTimeout(resolve, 200 * (attempt + 1)),
         );
       }
     }
@@ -3274,7 +3375,7 @@ export class EnhancedFigmaImporter {
     this.postProgress("Validating text nodes...", 88);
 
     const textNodes = Array.from(this.createdNodes.values()).filter(
-      (node) => node.type === "TEXT"
+      (node) => node.type === "TEXT",
     ) as TextNode[];
 
     console.log(`📝 Validating ${textNodes.length} text nodes`);
@@ -3285,13 +3386,13 @@ export class EnhancedFigmaImporter {
     }
 
     const failures = this.textValidationResults.filter(
-      (v) => !v.success
+      (v) => !v.success,
     ).length;
     console.log(`✅ Text validation complete: ${failures} failures`);
   }
 
   private async validateTextNode(
-    textNode: TextNode
+    textNode: TextNode,
   ): Promise<TextValidationResult> {
     const result: TextValidationResult = {
       elementId: textNode.id,
@@ -3336,7 +3437,7 @@ export class EnhancedFigmaImporter {
     } catch (error) {
       result.success = false;
       result.errors.push(
-        error instanceof Error ? error.message : "Unknown error"
+        error instanceof Error ? error.message : "Unknown error",
       );
     }
 
@@ -3360,11 +3461,11 @@ export class EnhancedFigmaImporter {
     // Determine sample size based on total elements (max 100 elements for performance)
     const maxSampleSize = Math.min(
       100,
-      Math.max(10, Math.floor(totalElements * 0.05))
+      Math.max(10, Math.floor(totalElements * 0.05)),
     ); // 5% sample, capped at 100
 
     console.log(
-      `📊 [VERIFICATION] Sampling ${maxSampleSize} elements from ${totalElements} total for position verification`
+      `📊 [VERIFICATION] Sampling ${maxSampleSize} elements from ${totalElements} total for position verification`,
     );
 
     let samplesToCheck: typeof allElements = [];
@@ -3376,7 +3477,7 @@ export class EnhancedFigmaImporter {
       // INTELLIGENT SAMPLING: Mix of different element types for representative results
       const stratifiedSample = this.createStratifiedSample(
         allElements,
-        maxSampleSize
+        maxSampleSize,
       );
       samplesToCheck = stratifiedSample;
     }
@@ -3390,11 +3491,11 @@ export class EnhancedFigmaImporter {
 
       const expectedX = ValidationUtils.safeParseFloat(
         originalData.absoluteLayout?.left ?? originalData.layout?.x,
-        0
+        0,
       );
       const expectedY = ValidationUtils.safeParseFloat(
         originalData.absoluteLayout?.top ?? originalData.layout?.y,
-        0
+        0,
       );
 
       const actual = { x: figmaNode.x, y: figmaNode.y };
@@ -3418,10 +3519,10 @@ export class EnhancedFigmaImporter {
       if (!withinTolerance) {
         console.warn(
           `⚠️ [POSITION] Element "${elementId}" position deviation: ${deviation.toFixed(
-            1
+            1,
           )}px (expected: ${expected.x}, ${expected.y} | actual: ${actual.x}, ${
             actual.y
-          })`
+          })`,
         );
       }
     }
@@ -3437,10 +3538,10 @@ export class EnhancedFigmaImporter {
 
     console.log(
       `📊 [VERIFICATION] Sample accuracy: ${(sampleAccuracy * 100).toFixed(
-        1
+        1,
       )}% (${withinTolerance}/${
         results.length
-      }) | Estimated total accurate: ${estimatedTotalAccurate}/${totalElements}`
+      }) | Estimated total accurate: ${estimatedTotalAccurate}/${totalElements}`,
     );
 
     return {
@@ -3460,13 +3561,13 @@ export class EnhancedFigmaImporter {
         .slice(0, 10),
       imagesProcessed: this.imageCreationCache.size,
       imagesSuccessful: Array.from(this.imageCreationCache.values()).filter(
-        (h) => h
+        (h) => h,
       ).length,
       imagesFailed: 0,
       totalProcessingTime: 0,
       textNodesValidated: this.textValidationResults.length,
       textValidationFailures: this.textValidationResults.filter(
-        (v) => !v.success
+        (v) => !v.success,
       ).length,
       failedNodes: this.failedNodes,
       // Add sampling metadata
@@ -3484,13 +3585,13 @@ export class EnhancedFigmaImporter {
     // Categorize elements by type for stratified sampling
     const textElements = elements.filter((e) => e.originalData.type === "TEXT");
     const imageElements = elements.filter(
-      (e) => e.originalData.type === "IMAGE"
+      (e) => e.originalData.type === "IMAGE",
     );
     const frameElements = elements.filter(
-      (e) => e.originalData.type === "FRAME"
+      (e) => e.originalData.type === "FRAME",
     );
     const otherElements = elements.filter(
-      (e) => !["TEXT", "IMAGE", "FRAME"].includes(e.originalData.type)
+      (e) => !["TEXT", "IMAGE", "FRAME"].includes(e.originalData.type),
     );
 
     const strata = [
@@ -3537,9 +3638,9 @@ export class EnhancedFigmaImporter {
         sample.filter((e) => e.originalData.type === "FRAME").length
       }, Other: ${
         sample.filter(
-          (e) => !["TEXT", "IMAGE", "FRAME"].includes(e.originalData.type)
+          (e) => !["TEXT", "IMAGE", "FRAME"].includes(e.originalData.type),
         ).length
-      })`
+      })`,
     );
 
     return sample.slice(0, sampleSize);
@@ -3547,7 +3648,7 @@ export class EnhancedFigmaImporter {
 
   private generateFinalReport(
     totalTime: number,
-    verification: ImportVerificationReport | null
+    verification: ImportVerificationReport | null,
   ): ImportVerificationReport {
     const report: ImportVerificationReport = verification || {
       totalElements: this.createdNodes.size,
@@ -3565,7 +3666,7 @@ export class EnhancedFigmaImporter {
       totalProcessingTime: totalTime,
       textNodesValidated: this.textValidationResults.length,
       textValidationFailures: this.textValidationResults.filter(
-        (v) => !v.success
+        (v) => !v.success,
       ).length,
       failedNodes: this.failedNodes,
     };
@@ -3593,7 +3694,7 @@ export class EnhancedFigmaImporter {
       node.layout.width = ValidationUtils.safeParseFloat(node.layout.width, 0);
       node.layout.height = ValidationUtils.safeParseFloat(
         node.layout.height,
-        0
+        0,
       );
     }
 
@@ -3601,7 +3702,7 @@ export class EnhancedFigmaImporter {
     if (node.opacity !== undefined) {
       node.opacity = Math.max(
         0,
-        Math.min(1, ValidationUtils.safeParseFloat(node.opacity, 1))
+        Math.min(1, ValidationUtils.safeParseFloat(node.opacity, 1)),
       );
     }
 
@@ -3614,6 +3715,103 @@ export class EnhancedFigmaImporter {
     if (Array.isArray(node.children)) {
       node.children.forEach((child: any) => this.preprocessSchema(child));
     }
+  }
+
+  private getDocumentBounds(): { width: number; height: number } {
+    const viewport = this.data?.metadata?.viewport || {};
+    const width = ValidationUtils.safeParseFloat(
+      this.data?.root?.layout?.width ||
+        this.data?.metadata?.viewportWidth ||
+        viewport.layoutViewportWidth ||
+        viewport.width,
+      0,
+    );
+    const height = ValidationUtils.safeParseFloat(
+      this.data?.root?.layout?.height ||
+        this.data?.metadata?.viewportHeight ||
+        this.data?.metadata?.scrollHeight ||
+        viewport.scrollHeight ||
+        viewport.layoutViewportHeight ||
+        viewport.height,
+      0,
+    );
+    return {
+      width: Math.max(1, width),
+      height: Math.max(1, height),
+    };
+  }
+
+  /**
+   * Skip pathological overlay/tooltip artifacts with impossible full-page dimensions.
+   * These nodes are common on sites like YouTube and can push/covers real content.
+   */
+  private shouldSkipPathologicalOverlay(nodeData: ValidatedNodeData): boolean {
+    const geometry = nodeData.layout || nodeData.absoluteLayout;
+    if (!geometry) return false;
+
+    const width = ValidationUtils.safeParseFloat(geometry.width, 0);
+    const height = ValidationUtils.safeParseFloat(geometry.height, 0);
+    if (width <= 0 || height <= 0) return false;
+
+    const childCount = Array.isArray(nodeData.children)
+      ? nodeData.children.length
+      : 0;
+    if (childCount > 0) return false;
+
+    const { width: docWidth, height: docHeight } = this.getDocumentBounds();
+    const areaRatio = (width * height) / Math.max(1, docWidth * docHeight);
+    const y = ValidationUtils.safeParseFloat(
+      nodeData.layout?.y ?? nodeData.absoluteLayout?.top,
+      0,
+    );
+    const cssPosition = (
+      nodeData.computedPosition?.position ||
+      nodeData.layout?.position ||
+      ""
+    ).toLowerCase();
+
+    const attrs = (nodeData as any).attributes || {};
+    const classTokens: string[] = [];
+    if (typeof attrs.class === "string") classTokens.push(attrs.class);
+    if (Array.isArray((nodeData as any).cssClasses)) {
+      classTokens.push(
+        ...(nodeData as any).cssClasses.filter(
+          (c: unknown) => typeof c === "string",
+        ),
+      );
+    }
+
+    const identityText = [
+      nodeData.name,
+      nodeData.htmlTag,
+      attrs.id,
+      classTokens.join(" "),
+    ]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+
+    const tooltipLike = /tooltip|video-preview|permission-role-bottom-bar/.test(
+      identityText,
+    );
+    const ariaHidden =
+      String(attrs["aria-hidden"] || "").toLowerCase() === "true";
+
+    const likelyOffscreenOverlay = y > docHeight && areaRatio > 1;
+    const likelyBrokenFixed = cssPosition === "fixed" && areaRatio > 1.15;
+    const likelyEphemeralOverlay =
+      (tooltipLike || ariaHidden) && areaRatio > 0.9;
+
+    const shouldSkip =
+      likelyOffscreenOverlay || likelyBrokenFixed || likelyEphemeralOverlay;
+
+    if (shouldSkip) {
+      console.warn(
+        `⏭️ [SKIP OUTLIER] Skipping node "${nodeData.name || nodeData.id}" (${nodeData.id}) with suspicious geometry: ${width}x${height} at y=${y}, position=${cssPosition || "n/a"}`,
+      );
+    }
+
+    return shouldSkip;
   }
 
   // ============================================================================
@@ -3673,17 +3871,17 @@ export class EnhancedFigmaImporter {
         message += `. ${percentFailed}% of style operations failed`;
         console.warn(
           `⚠️ [STYLE_OPERATIONS] High failure rate detected:`,
-          styleStats
+          styleStats,
         );
         console.warn(
-          `⚠️ [STYLE_OPERATIONS] This may indicate schema issues or incompatible CSS properties. Check console for details.`
+          `⚠️ [STYLE_OPERATIONS] This may indicate schema issues or incompatible CSS properties. Check console for details.`,
         );
       }
 
       figma.notify(message + ". See console for details.", { timeout: 6000 });
     } else {
       figma.notify(
-        `✅ Import complete: ${report.successfulElements} elements created!`
+        `✅ Import complete: ${report.successfulElements} elements created!`,
       );
     }
   }
@@ -3739,7 +3937,7 @@ export class EnhancedFigmaImporter {
     const traverse = (node: any, depth: number = 0) => {
       if (!node) {
         console.log(
-          `🔬 [analyzeSchema traverse] Skipping null/undefined node at depth ${depth}`
+          `🔬 [analyzeSchema traverse] Skipping null/undefined node at depth ${depth}`,
         );
         return;
       }
@@ -3756,7 +3954,7 @@ export class EnhancedFigmaImporter {
             id: node.id,
             hasChildren: !!node.children,
             childrenLength: node.children?.length,
-          }
+          },
         );
       }
 
@@ -3777,7 +3975,7 @@ export class EnhancedFigmaImporter {
       // Check for images in fills array
       if (Array.isArray(node.fills)) {
         const imageFills = node.fills.filter(
-          (fill: any) => fill?.type === "IMAGE" && fill?.imageHash
+          (fill: any) => fill?.type === "IMAGE" && fill?.imageHash,
         );
         imageFills.forEach((fill: any) => {
           imageHashes.add(fill.imageHash);
@@ -3824,7 +4022,7 @@ export class EnhancedFigmaImporter {
             type: node.type,
             childrenType: typeof node.children,
             childrenValue: node.children,
-          }
+          },
         );
       }
     };
@@ -3877,11 +4075,11 @@ export class EnhancedFigmaImporter {
   private validateCoordinate(
     value: any,
     axis: "x" | "y",
-    nodeId: string
+    nodeId: string,
   ): number {
     if (typeof value !== "number" || !isFinite(value)) {
       console.warn(
-        `⚠️ Invalid ${axis} coordinate for node ${nodeId}: ${value}, using 0`
+        `⚠️ Invalid ${axis} coordinate for node ${nodeId}: ${value}, using 0`,
       );
       return 0;
     }
@@ -3892,7 +4090,7 @@ export class EnhancedFigmaImporter {
 
     if (value < MIN_COORD || value > MAX_COORD) {
       console.warn(
-        `⚠️ ${axis} coordinate ${value} outside safe bounds for node ${nodeId}, clamping`
+        `⚠️ ${axis} coordinate ${value} outside safe bounds for node ${nodeId}, clamping`,
       );
       return Math.max(MIN_COORD, Math.min(MAX_COORD, value));
     }
@@ -3945,7 +4143,7 @@ export class EnhancedFigmaImporter {
           const fontFamily = token.fontFamily || "Inter";
           const fontWeight = ValidationUtils.safeParseFloat(
             token.fontWeight,
-            400
+            400,
           );
           const fontSize = ValidationUtils.safeParseFloat(token.fontSize, 16);
           const fontStyle = this.weightToStyle(fontWeight);
@@ -3963,7 +4161,7 @@ export class EnhancedFigmaImporter {
           if (token.lineHeight) {
             const lineHeight = ValidationUtils.safeParseFloat(
               token.lineHeight,
-              0
+              0,
             );
             if (lineHeight > 0) {
               style.lineHeight = { unit: "PIXELS", value: lineHeight };
@@ -3973,7 +4171,7 @@ export class EnhancedFigmaImporter {
           if (token.letterSpacing) {
             const letterSpacing = ValidationUtils.safeParseFloat(
               token.letterSpacing,
-              0
+              0,
             );
             style.letterSpacing = { unit: "PIXELS", value: letterSpacing };
           }
@@ -3996,14 +4194,14 @@ export class EnhancedFigmaImporter {
     const totalTime = Date.now() - (this as any).importStartTime;
 
     console.log(
-      "\n🎯 ═══════════════════════════════════════════════════════════"
+      "\n🎯 ═══════════════════════════════════════════════════════════",
     );
     console.log("🚀 FIGMA IMPORT COMPLETION REPORT");
     console.log("═══════════════════════════════════════════════════════════");
 
     console.log(`📄 SOURCE: ${this.data?.metadata?.url || "Unknown"}`);
     console.log(
-      `⏱️  IMPORT TIME: ${totalTime || report.processingTime || "Unknown"}ms`
+      `⏱️  IMPORT TIME: ${totalTime || report.processingTime || "Unknown"}ms`,
     );
     console.log(
       `📊 SUCCESS RATE: ${report.successfulNodes || 0}/${
@@ -4011,13 +4209,13 @@ export class EnhancedFigmaImporter {
       } nodes (${(
         ((report.successfulNodes || 0) / Math.max(1, report.totalNodes || 1)) *
         100
-      ).toFixed(1)}%)`
+      ).toFixed(1)}%)`,
     );
 
     if (stats) {
       console.log("\n🎯 PIXEL-PERFECT RESULTS:");
       console.log(
-        `   Nodes with Transforms Applied: ${stats.transformsApplied}`
+        `   Nodes with Transforms Applied: ${stats.transformsApplied}`,
       );
       console.log(`   Matrix Transforms: ${stats.matrixTransforms}`);
       console.log(`   Auto Layout Frames: ${stats.autoLayoutFrames}`);
@@ -4037,7 +4235,7 @@ export class EnhancedFigmaImporter {
         console.log(
           `   ${i + 1}. ${error.type || "Error"}: ${
             error.message || "Unknown error"
-          }`
+          }`,
         );
       });
     }
@@ -4052,7 +4250,7 @@ export class EnhancedFigmaImporter {
     console.log("═══════════════════════════════════════════════════════════");
     console.log(`🎉 FIGMA IMPORT COMPLETE: Ready for design iteration!`);
     console.log(
-      "═══════════════════════════════════════════════════════════\n"
+      "═══════════════════════════════════════════════════════════\n",
     );
 
     // MISSING NODES REPORT - Track what failed and why
@@ -4066,13 +4264,13 @@ export class EnhancedFigmaImporter {
 
     // Count total schema nodes from the original data
     const totalSchemaNodes = this.countSchemaNodes(
-      this.data.root || this.data.tree
+      this.data.root || this.data.tree,
     );
     const successfulNodes = this.createdNodes.size;
     const failedNodes = this.failedNodes.length;
     const skippedNodes = Math.max(
       0,
-      totalSchemaNodes - successfulNodes - failedNodes
+      totalSchemaNodes - successfulNodes - failedNodes,
     );
 
     console.log(`📊 Total schema nodes received: ${totalSchemaNodes}`);
@@ -4081,8 +4279,8 @@ export class EnhancedFigmaImporter {
     console.log(`❌ Failed (with error): ${failedNodes}`);
     console.log(
       `📈 Success rate: ${((successfulNodes / totalSchemaNodes) * 100).toFixed(
-        1
-      )}%`
+        1,
+      )}%`,
     );
 
     // Group failures by reason code
@@ -4096,7 +4294,7 @@ export class EnhancedFigmaImporter {
     if (failuresByReason.size > 0) {
       console.log("\n📋 Top Failure Reasons:");
       const sortedReasons = Array.from(failuresByReason.entries()).sort(
-        (a, b) => b[1].length - a[1].length
+        (a, b) => b[1].length - a[1].length,
       );
 
       sortedReasons.forEach(([reason, failures]) => {
@@ -4106,14 +4304,14 @@ export class EnhancedFigmaImporter {
         console.log(
           `    Example: id=${first.id}, type=${first.type}, name=${
             first.nodeData?.name || "N/A"
-          }`
+          }`,
         );
         console.log(
-          `    hasLayout=${first.hasLayout}, hasRect=${first.hasRect}`
+          `    hasLayout=${first.hasLayout}, hasRect=${first.hasRect}`,
         );
         if (first.geometry) {
           console.log(
-            `    geometry: w=${first.geometry.width}, h=${first.geometry.height}`
+            `    geometry: w=${first.geometry.width}, h=${first.geometry.height}`,
           );
         }
         if (first.stack) {
@@ -4220,11 +4418,11 @@ export class EnhancedFigmaImporter {
 
       // Log summary to console
       console.log(
-        "\n📊 ═══════════════════════════════════════════════════════════"
+        "\n📊 ═══════════════════════════════════════════════════════════",
       );
       console.log("🔬 DIAGNOSTIC EXPORT SUMMARY");
       console.log(
-        "═══════════════════════════════════════════════════════════"
+        "═══════════════════════════════════════════════════════════",
       );
       console.log(`Import ID: ${diagnosticExport.importId}`);
       console.log(`Timestamp: ${diagnosticExport.timestamp}`);
@@ -4232,52 +4430,52 @@ export class EnhancedFigmaImporter {
       console.log("\n📈 NODE STATISTICS:");
       console.log(`   Total Nodes: ${diagnosticExport.summary.totalNodes}`);
       console.log(
-        `   Successful Nodes: ${diagnosticExport.summary.successfulNodes}`
+        `   Successful Nodes: ${diagnosticExport.summary.successfulNodes}`,
       );
       console.log(
-        `   Failed Nodes: ${diagnosticExport.summary.failedNodes.length}`
+        `   Failed Nodes: ${diagnosticExport.summary.failedNodes.length}`,
       );
       console.log(
-        `   White Blank Frames: ${diagnosticExport.summary.whiteBlankFrames.length}`
+        `   White Blank Frames: ${diagnosticExport.summary.whiteBlankFrames.length}`,
       );
       console.log(
-        `   Rasterized Nodes: ${diagnosticExport.summary.rasterizedNodes}`
+        `   Rasterized Nodes: ${diagnosticExport.summary.rasterizedNodes}`,
       );
       console.log(
-        `   Auto Layout Nodes: ${diagnosticExport.summary.autoLayoutNodes}`
+        `   Auto Layout Nodes: ${diagnosticExport.summary.autoLayoutNodes}`,
       );
       console.log(
-        `   Transformed Nodes: ${diagnosticExport.summary.transformedNodes}`
+        `   Transformed Nodes: ${diagnosticExport.summary.transformedNodes}`,
       );
       console.log(
-        `   Early Returns Detected: ${diagnosticExport.summary.earlyReturns.length}`
+        `   Early Returns Detected: ${diagnosticExport.summary.earlyReturns.length}`,
       );
       console.log(
-        `   Critical Failures: ${diagnosticExport.summary.criticalFailures}`
+        `   Critical Failures: ${diagnosticExport.summary.criticalFailures}`,
       );
 
       if (diagnosticExport.performanceMetrics) {
         console.log("\n⏱️  PERFORMANCE:");
         console.log(
-          `   Total Import Duration: ${diagnosticExport.performanceMetrics.totalImportDurationMs}ms`
+          `   Total Import Duration: ${diagnosticExport.performanceMetrics.totalImportDurationMs}ms`,
         );
         console.log(
           `   Average Node Build Time: ${diagnosticExport.performanceMetrics.averageNodeBuildTimeMs.toFixed(
-            2
-          )}ms`
+            2,
+          )}ms`,
         );
         console.log(
-          `   Rasterization Time: ${diagnosticExport.performanceMetrics.rasterizationTimeMs}ms`
+          `   Rasterization Time: ${diagnosticExport.performanceMetrics.rasterizationTimeMs}ms`,
         );
       }
 
       console.log("\n💾 EXPORT:");
       console.log(
-        `   Diagnostic data collected for ${diagnosticExport.nodeDetails.length} nodes`
+        `   Diagnostic data collected for ${diagnosticExport.nodeDetails.length} nodes`,
       );
       console.log(`   Use figma.ui.postMessage to export full JSON`);
       console.log(
-        "═══════════════════════════════════════════════════════════\n"
+        "═══════════════════════════════════════════════════════════\n",
       );
 
       // Post diagnostic data to UI for download

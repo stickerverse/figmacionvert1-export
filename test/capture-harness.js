@@ -106,8 +106,16 @@ async function main() {
   });
 
   try {
+    const targetHost = new URL(testUrl).hostname;
+    const isRealtimeApp = targetHost.includes('mail.google.com');
+    const waitUntilMode = isRealtimeApp ? 'domcontentloaded' : 'networkidle';
+
     console.log(`🌐 Navigating to: ${testUrl}`);
-    await page.goto(testUrl, { waitUntil: 'networkidle', timeout: 30000 });
+    await page.goto(testUrl, { waitUntil: waitUntilMode, timeout: 45000 });
+    if (isRealtimeApp) {
+      // Gmail keeps background network activity open; allow UI hydration before capture.
+      await page.waitForTimeout(4000);
+    }
     console.log('✅ Page loaded\n');
 
     // Take initial screenshot

@@ -31,7 +31,7 @@ function restoreCaptureState(state: any) {
     updateProgressRing(
       state.progress || 0,
       state.statusMessage || "In progress...",
-      state.stage || "capturing"
+      state.stage || "capturing",
     );
 
     // Restore logs
@@ -41,10 +41,10 @@ function restoreCaptureState(state: any) {
           logEntry.level === "error"
             ? "terminal-error"
             : logEntry.level === "success"
-            ? "terminal-success"
-            : logEntry.level === "warning"
-            ? "terminal-warning"
-            : "terminal-info";
+              ? "terminal-success"
+              : logEntry.level === "warning"
+                ? "terminal-warning"
+                : "terminal-info";
         logToTerminal(logEntry.message, levelClass);
       });
     }
@@ -77,61 +77,61 @@ chrome.runtime.onMessage.addListener((message) => {
 
 // DOM Elements
 const captureFullPageBtn = document.getElementById(
-  "capture-full-page"
+  "capture-full-page",
 ) as HTMLButtonElement;
 const captureComponentBtn = document.getElementById(
-  "capture-component"
+  "capture-component",
 ) as HTMLButtonElement;
 const captureMultipleBtn = document.getElementById(
-  "capture-multiple"
+  "capture-multiple",
 ) as HTMLButtonElement;
 const captureDownloadBtn = document.getElementById(
-  "capture-download"
+  "capture-download",
 ) as HTMLButtonElement;
 const capturePreview = document.getElementById(
-  "capture-preview"
+  "capture-preview",
 ) as HTMLDivElement;
 const previewStatus = document.getElementById(
-  "preview-status"
+  "preview-status",
 ) as HTMLSpanElement;
 const previewCanvas = document.getElementById(
-  "preview-canvas"
+  "preview-canvas",
 ) as HTMLCanvasElement;
 const laserScan = document.getElementById("laser-scan") as HTMLDivElement;
 const terminal = document.getElementById("terminal") as HTMLDivElement;
 const terminalLog = document.getElementById("terminal-log") as HTMLDivElement;
 const terminalStats = document.getElementById(
-  "terminal-stats"
+  "terminal-stats",
 ) as HTMLSpanElement;
 const terminalClearBtn = document.getElementById(
-  "terminal-clear"
+  "terminal-clear",
 ) as HTMLButtonElement;
 const terminalMinimizeBtn = document.getElementById(
-  "terminal-minimize"
+  "terminal-minimize",
 ) as HTMLButtonElement;
 // Connection UI elements removed per user request
 const captureDialog = document.getElementById(
-  "capture-dialog"
+  "capture-dialog",
 ) as HTMLDivElement;
 const captureDialogClose = document.getElementById(
-  "capture-dialog-close"
+  "capture-dialog-close",
 ) as HTMLButtonElement;
 
 // Settings Elements
 const btnSettings = document.getElementById(
-  "btn-settings"
+  "btn-settings",
 ) as HTMLButtonElement;
 const settingsPanel = document.getElementById(
-  "settings-panel"
+  "settings-panel",
 ) as HTMLDivElement;
 const settingsClose = document.getElementById(
-  "settings-close"
+  "settings-close",
 ) as HTMLButtonElement;
 const strictFidelityToggle = document.getElementById(
-  "strict-fidelity-toggle"
+  "strict-fidelity-toggle",
 ) as HTMLInputElement;
 const enhancedModeToggle = document.getElementById(
-  "enhanced-mode-toggle"
+  "enhanced-mode-toggle",
 ) as HTMLInputElement;
 
 // State
@@ -202,7 +202,7 @@ function setStage(stage: CaptureStage, jobId: string = "unknown") {
 }
 
 async function checkJobStatus(
-  jobId: string
+  jobId: string,
 ): Promise<"completed" | "in-progress" | "not-found"> {
   const statusUrls = [
     "http://127.0.0.1:4411/api/jobs",
@@ -226,7 +226,7 @@ async function checkJobStatus(
 
         if (jobInHistory) {
           console.log(
-            `[JOB_STATUS] Job ${jobId} found in history - Figma has processed it`
+            `[JOB_STATUS] Job ${jobId} found in history - Figma has processed it`,
           );
           return "completed";
         }
@@ -242,14 +242,14 @@ async function checkJobStatus(
         const jobData = await jobResponse.json();
         if (jobData?.job) {
           console.log(
-            `[JOB_STATUS] Job ${jobId} still in queue - waiting for Figma`
+            `[JOB_STATUS] Job ${jobId} still in queue - waiting for Figma`,
           );
           return "in-progress";
         }
       } else if (jobResponse.status === 404) {
         // Job not found in queue - check history one more time
         console.log(
-          `[JOB_STATUS] Job ${jobId} not in queue, checking history...`
+          `[JOB_STATUS] Job ${jobId} not in queue, checking history...`,
         );
         // Already checked history above, so if not there either, it's likely completed
         return "completed";
@@ -284,19 +284,19 @@ function startJobStatusPolling(jobId: string) {
       updateStatus("Figma import completed");
       logToTerminal(
         `✅ Figma import completed for job ${jobId}`,
-        "terminal-success"
+        "terminal-success",
       );
     } else if (status === "not-found" && pollCount >= 10) {
       // After 10 polls, if job not found anywhere, assume it was completed
       console.log(
-        `[JOB_STATUS] Job ${jobId} not found after ${pollCount} polls - assuming completed`
+        `[JOB_STATUS] Job ${jobId} not found after ${pollCount} polls - assuming completed`,
       );
       stopJobStatusPolling();
       setStage("complete", jobId);
       updateStatus("Figma import completed");
       logToTerminal(
         `✅ Job ${jobId} processed (not found in queue/history)`,
-        "terminal-success"
+        "terminal-success",
       );
     } else if (pollCount >= maxPolls) {
       console.warn(`[JOB_STATUS] Polling timeout after ${maxPolls} attempts`);
@@ -326,7 +326,7 @@ function waitForCompletionOrTimeout(jobId: string) {
         "Check:\n" +
         "- capture-service logs\n" +
         "- Figma plugin console\n" +
-        "- network requests to /figma-report or job status endpoints."
+        "- network requests to /figma-report or job status endpoints.",
     );
     setStage("error");
     updateStatus("Capture timed out waiting for Figma");
@@ -367,7 +367,7 @@ function init() {
     console.error("[POPUP] ❌ capture-full-page button not found!");
     console.error(
       "[POPUP] Available elements:",
-      Array.from(document.querySelectorAll("button")).map((b) => b.id)
+      Array.from(document.querySelectorAll("button")).map((b) => b.id),
     );
   } else {
     console.log("[POPUP] ✅ Adding click listener to capture-full-page button");
@@ -381,7 +381,7 @@ function init() {
     console.error("[POPUP] ❌ capture-component button not found!");
   } else {
     captureComponentBtn.addEventListener("click", () =>
-      log("info", "Component capture coming soon!")
+      log("info", "Component capture coming soon!"),
     );
   }
 
@@ -407,11 +407,17 @@ function init() {
     console.error("[POPUP] ❌ capture-download button not found!");
   } else {
     captureDownloadBtn.addEventListener("click", () =>
-      startCapture("download")
+      startCapture("download"),
     );
   }
   terminalClearBtn.addEventListener("click", clearTerminal);
   terminalMinimizeBtn.addEventListener("click", toggleTerminal);
+
+  // Copy All button
+  const terminalCopyBtn = document.getElementById("terminal-copy");
+  if (terminalCopyBtn) {
+    terminalCopyBtn.addEventListener("click", copyTerminalToClipboard);
+  }
   captureDialogClose?.addEventListener("click", () => hideCaptureDialog());
 
   // Settings listeners
@@ -447,17 +453,10 @@ function init() {
 
   // Success modal listeners
   const successModalOverlay = document.getElementById("success-modal-overlay");
-  const closeModalBtn = document.getElementById("close-modal");
   const successModal = document.getElementById("success-modal");
 
   if (successModalOverlay && successModal) {
     successModalOverlay.addEventListener("click", () => {
-      successModal.classList.add("hidden");
-    });
-  }
-
-  if (closeModalBtn && successModal) {
-    closeModalBtn.addEventListener("click", () => {
       successModal.classList.add("hidden");
     });
   }
@@ -494,7 +493,7 @@ function init() {
     } else {
       log(
         "warning",
-        "⚠️ Figma plugin not detected. Please open the plugin in Figma."
+        "⚠️ Figma plugin not detected. Please open the plugin in Figma.",
       );
       // Allow capture even if plugin isn't detected; user can download JSON
       captureFullPageBtn.disabled = false;
@@ -543,7 +542,7 @@ async function getActiveWebTab(): Promise<chrome.tabs.Tab | null> {
     const activeTab = window.tabs?.find((tab) => tab.active && isWebTab(tab));
     if (activeTab) {
       console.log(
-        `[TAB-QUERY] Found active web tab: ${activeTab.id} (${activeTab.url})`
+        `[TAB-QUERY] Found active web tab: ${activeTab.id} (${activeTab.url})`,
       );
       return activeTab;
     }
@@ -554,7 +553,7 @@ async function getActiveWebTab(): Promise<chrome.tabs.Tab | null> {
   const webTab = allTabs.find(isWebTab);
   if (webTab) {
     console.log(
-      `[TAB-QUERY] Using fallback web tab: ${webTab.id} (${webTab.url})`
+      `[TAB-QUERY] Using fallback web tab: ${webTab.id} (${webTab.url})`,
     );
     return webTab;
   }
@@ -573,7 +572,7 @@ async function startCapture(
     width?: number;
     height?: number;
     deviceScaleFactor?: number;
-  }>
+  }>,
 ) {
   if (isCapturing) return;
 
@@ -581,7 +580,7 @@ async function startCapture(
   captureStartTime = Date.now();
   // Multiple pages feature is opt-in; default to locking navigation to the current page
   const allowNavigation = Boolean(
-    captureMultipleBtn?.classList.contains("selected")
+    captureMultipleBtn?.classList.contains("selected"),
   );
 
   // Show preview and terminal
@@ -650,13 +649,13 @@ async function startCapture(
             // Only treat as hard fail if background explicitly reported it.
             if (
               msg.includes(
-                "The message port closed before a response was received"
+                "The message port closed before a response was received",
               )
             ) {
               // Soft warning, extension will emit CAPTURE_ERROR if it's real.
               log(
                 "warning",
-                "Background channel closed early (harmless if capture starts)"
+                "Background channel closed early (harmless if capture starts)",
               );
               resolve(); // Treat as success to let flow continue
               return;
@@ -670,7 +669,7 @@ async function startCapture(
             return;
           }
           resolve();
-        }
+        },
       );
     });
 
@@ -732,6 +731,10 @@ function updateStatus(status: string) {
   if (previewStatus) {
     previewStatus.textContent = status;
   }
+  const ethStatus = document.getElementById("ethereal-status");
+  if (ethStatus) {
+    ethStatus.textContent = status;
+  }
 }
 
 /**
@@ -741,35 +744,55 @@ function updateProgressRing(
   percent: number,
   label: string = "",
   phase?: string,
-  detail?: string
+  detail?: string,
 ) {
-  // Update progress ring visualization
+  // Update progress bar visualization (with ring fallback for older markup)
+  const clampedPercent = Number.isFinite(percent)
+    ? Math.max(0, Math.min(100, percent))
+    : 0;
+  const progressFill = document.querySelector(
+    ".progress-fill",
+  ) as HTMLDivElement | null;
   const ring = document.querySelector(
-    ".progress-ring-fill"
-  ) as SVGCircleElement;
+    ".progress-ring-fill",
+  ) as SVGCircleElement | null;
+  const progressPanel = document.getElementById("capture-progress");
   const percentText = document.querySelector(
-    ".progress-percent"
-  ) as HTMLElement;
-  const labelText = document.querySelector(".progress-label") as HTMLElement;
+    ".progress-percent",
+  ) as HTMLElement | null;
+  const labelText = document.querySelector(
+    ".progress-label",
+  ) as HTMLElement | null;
   const phaseText = document.getElementById("progress-phase");
   const detailText = document.getElementById("progress-detail");
 
+  if (progressFill) {
+    progressFill.style.width = `${clampedPercent}%`;
+  }
+
   if (ring) {
     const circumference = 2 * Math.PI * 54; // radius = 54
-    const offset = circumference - (percent / 100) * circumference;
+    const offset = circumference - (clampedPercent / 100) * circumference;
     ring.style.strokeDashoffset = offset.toString();
 
-    if (percent >= 100) {
+    if (clampedPercent >= 100) {
       ring.classList.add("complete");
       ring.classList.remove("active");
-    } else if (percent > 0) {
+    } else if (clampedPercent > 0) {
       ring.classList.add("active");
       ring.classList.remove("complete");
     }
   }
 
   if (percentText) {
-    percentText.textContent = `${Math.round(percent)}%`;
+    percentText.textContent = `${Math.round(clampedPercent)}%`;
+  }
+
+  if (progressPanel) {
+    progressPanel.classList.toggle(
+      "active",
+      clampedPercent > 0 && clampedPercent < 100,
+    );
   }
 
   if (labelText && label) {
@@ -779,8 +802,11 @@ function updateProgressRing(
   if (phaseText) {
     if (phase) {
       phaseText.textContent = phase;
+      phaseText.classList.remove("hidden");
       phaseText.style.display = "block";
     } else {
+      phaseText.textContent = "";
+      phaseText.classList.add("hidden");
       phaseText.style.display = "none";
     }
   }
@@ -788,10 +814,30 @@ function updateProgressRing(
   if (detailText) {
     if (detail) {
       detailText.textContent = detail;
+      detailText.classList.remove("hidden");
       detailText.style.display = "block";
     } else {
+      detailText.textContent = "";
+      detailText.classList.add("hidden");
       detailText.style.display = "none";
     }
+  }
+}
+
+function updateModalButton(
+  button: HTMLButtonElement,
+  icon: string,
+  text: string,
+) {
+  const iconEl = button.querySelector(".btn-icon");
+  const textEl = button.querySelector(".btn-text");
+
+  if (iconEl) {
+    iconEl.textContent = icon;
+  }
+
+  if (textEl) {
+    textEl.textContent = text;
   }
 }
 
@@ -851,15 +897,95 @@ function showSuccessDialog(data: any, dataSize?: number, dataSizeKB?: string) {
 
   const duration = ((Date.now() - captureStartTime) / 1000).toFixed(1);
 
-  const detailViewport = document.getElementById("detail-viewport");
-  const detailSize = document.getElementById("detail-size");
-  const detailElements = document.getElementById("detail-elements");
-  const detailDuration = document.getElementById("detail-duration");
+  const modalSubtitle = document.getElementById("modal-subtitle-stats");
+  const btnSendFigma = document.getElementById(
+    "btn-send-figma",
+  ) as HTMLButtonElement;
+  const btnDownloadJson = document.getElementById(
+    "btn-download-json",
+  ) as HTMLButtonElement;
+  const btnCloseModal = document.getElementById(
+    "close-modal-link",
+  ) as HTMLButtonElement;
 
-  if (detailViewport) detailViewport.textContent = viewport;
-  if (detailSize) detailSize.textContent = `${sizeMB} MB`;
-  if (detailElements) detailElements.textContent = elements.toLocaleString();
-  if (detailDuration) detailDuration.textContent = `${duration}s`;
+  if (modalSubtitle) {
+    // Determine the viewport text cleanly, fallback to "1" if we can't get a proper string
+    // "viewport" usually looks like "Responsive" or "1920×1080". If it's something like "Natural", assume 1 viewport.
+    const viewportText = isNaN(Number(viewport)) ? "1" : viewport;
+    modalSubtitle.innerHTML = `${viewportText} viewport captured &bull; ${(sizeBytes / 1024).toFixed(1)} KB`;
+  }
+
+  if (btnCloseModal) {
+    btnCloseModal.onclick = () => modal.classList.add("hidden");
+  }
+
+  if (btnDownloadJson) {
+    btnDownloadJson.onclick = async () => {
+      updateModalButton(btnDownloadJson, "⏳", "Preparing...");
+      try {
+        if (data.chunked) {
+          // Trigger background download
+          const response = await chrome.runtime.sendMessage({
+            type: "TRIGGER_DOWNLOAD",
+          });
+          if (response?.ok) {
+            updateModalButton(btnDownloadJson, "✅", "Downloaded!");
+          } else {
+            console.error("Background download failed:", response?.error);
+            updateModalButton(btnDownloadJson, "❌", "Failed");
+          }
+        } else {
+          // Direct download
+          const blob = new Blob([JSON.stringify(data, null, 2)], {
+            type: "application/json",
+          });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = `page-capture-${Date.now()}.json`;
+          a.click();
+          URL.revokeObjectURL(url);
+          updateModalButton(btnDownloadJson, "✅", "Downloaded!");
+        }
+      } catch (err) {
+        console.error("Download failed:", err);
+        updateModalButton(btnDownloadJson, "❌", "Failed");
+      }
+      setTimeout(() => {
+        updateModalButton(btnDownloadJson, "💾", "Download JSON");
+      }, 2000);
+    };
+  }
+
+  if (btnSendFigma) {
+    btnSendFigma.onclick = () => {
+      updateModalButton(btnSendFigma, "⏳", "Sending...");
+      btnSendFigma.disabled = true;
+
+      const payloadToSend = data.chunked ? null : data;
+      chrome.runtime.sendMessage(
+        {
+          type: "SEND_TO_HANDOFF",
+          payload: payloadToSend,
+        },
+        (response) => {
+          if (chrome.runtime.lastError || !response?.success) {
+            console.error(
+              "Failed to send to Figma:",
+              chrome.runtime.lastError || response?.error,
+            );
+            updateModalButton(btnSendFigma, "❌", "Send Failed");
+          } else {
+            updateModalButton(btnSendFigma, "✅", "Sent to Figma!");
+          }
+          btnSendFigma.disabled = false;
+          setTimeout(() => {
+            updateModalButton(btnSendFigma, "📥", "Send to Figma Plugin");
+          }, 3000);
+        },
+      );
+    };
+  }
 
   modal.classList.remove("hidden");
 
@@ -867,7 +993,7 @@ function showSuccessDialog(data: any, dataSize?: number, dataSizeKB?: string) {
   showToast(
     "success",
     "Capture Complete",
-    "Data successfully sent to Figma plugin"
+    "Data successfully sent to Figma plugin",
   );
 }
 
@@ -877,7 +1003,7 @@ function showSuccessDialog(data: any, dataSize?: number, dataSizeKB?: string) {
 function showToast(
   type: "info" | "success" | "warning" | "error",
   title: string,
-  message?: string
+  message?: string,
 ) {
   const container = document.getElementById("toast-container");
   if (!container) return;
@@ -938,6 +1064,25 @@ function finishCapture() {
  * Handle messages from background script
  */
 function handleMessage(message: any, sender: any, sendResponse: any) {
+  // Log EVERY raw message for full debugging visibility
+  const msgType = message.type || "UNKNOWN";
+  const rawSnapshot: Record<string, any> = { type: msgType };
+  for (const key of Object.keys(message)) {
+    if (key === "data" || key === "rawSchemaJson") {
+      // Don't dump huge payloads; just note their size
+      const val = message[key];
+      rawSnapshot[key] =
+        typeof val === "string"
+          ? `[string ${val.length} chars]`
+          : typeof val === "object" && val !== null
+            ? `[object keys: ${Object.keys(val).join(", ")}]`
+            : val;
+    } else {
+      rawSnapshot[key] = message[key];
+    }
+  }
+  log("info", `📩 MSG [${msgType}]`, rawSnapshot);
+
   switch (message.type) {
     case "CAPTURE_PROGRESS":
       handleCaptureProgress(message);
@@ -961,6 +1106,10 @@ function handleMessage(message: any, sender: any, sendResponse: any) {
 
     case "EXTENSION_ERROR":
       handleExtensionError(message);
+      break;
+
+    default:
+      log("warning", `Unhandled message type: ${msgType}`);
       break;
   }
 }
@@ -1007,7 +1156,7 @@ function handleExtensionError(message: any) {
   if (message.context && Object.keys(message.context).length > 0) {
     logToTerminal(
       `   📎 ${JSON.stringify(message.context)}`,
-      "terminal-context"
+      "terminal-context",
     );
   }
 
@@ -1078,6 +1227,18 @@ function handleCaptureProgress(message: any) {
       : undefined;
     updateProgressRing(percent, phase, phase, detailText);
     updateTerminalStats(percent, details);
+
+    // Ethereal specific metrics
+    if (details) {
+      if (details.elements) {
+        const el = document.getElementById("ethereal-elements");
+        if (el) el.textContent = details.elements.toString();
+      }
+      if (details.sizeKB) {
+        const el = document.getElementById("ethereal-size");
+        if (el) el.textContent = `${details.sizeKB} KB`;
+      }
+    }
   }
 }
 
@@ -1194,7 +1355,7 @@ function handleCaptureComplete(message: any) {
       } else {
         imagesWithoutData++;
         missingDataImages.push(
-          `${key} (${img.url?.substring(0, 40) || "no-url"}...)`
+          `${key} (${img.url?.substring(0, 40) || "no-url"}...)`,
         );
       }
     });
@@ -1206,7 +1367,7 @@ function handleCaptureComplete(message: any) {
     if (imagesWithData > 0) {
       log(
         "success",
-        `  ✓ ${imagesWithData} images with valid base64 data (~${dataSizeKBImages} KB)`
+        `  ✓ ${imagesWithData} images with valid base64 data (~${dataSizeKBImages} KB)`,
       );
     }
 
@@ -1241,7 +1402,7 @@ function handleCaptureComplete(message: any) {
   // Node tree stats (schema v2 uses 'root' not 'tree')
   if (data?.root || data?.tree) {
     const countNodesWithImages = (
-      node: any
+      node: any,
     ): { total: number; withImageHash: number; withImageFills: number } => {
       let total = 1;
       let withImageHash = node.imageHash ? 1 : 0;
@@ -1250,7 +1411,7 @@ function handleCaptureComplete(message: any) {
       if (node.fills?.some((f: any) => f.type === "IMAGE")) withImageFills++;
       if (
         node.backgrounds?.some(
-          (b: any) => b.fill?.type === "IMAGE" || b.type === "image"
+          (b: any) => b.fill?.type === "IMAGE" || b.type === "image",
         )
       )
         withImageFills++;
@@ -1272,7 +1433,7 @@ function handleCaptureComplete(message: any) {
     log("info", `   - ${nodeStats.withImageHash} nodes with imageHash`);
     log(
       "info",
-      `   - ${nodeStats.withImageFills} nodes with image fills/backgrounds`
+      `   - ${nodeStats.withImageFills} nodes with image fills/backgrounds`,
     );
   }
 
@@ -1362,45 +1523,48 @@ function updateTerminalStats(progress: number, data?: any) {
 function log(
   level: "info" | "success" | "error" | "warning" | "data",
   message: string,
-  data?: any
+  data?: any,
 ) {
   const timestamp = new Date();
   logEntries.push({ timestamp, level, message, data });
 
   // Create log line
   const line = document.createElement("div");
-  line.className = "terminal-line";
+  line.className = `terminal-line terminal-${level}`;
 
   const timeSpan = document.createElement("span");
   timeSpan.className = "terminal-timestamp";
   timeSpan.textContent = formatTime(timestamp);
 
+  const levelSpan = document.createElement("span");
+  levelSpan.className = `terminal-level terminal-level-${level}`;
+  levelSpan.textContent = `[${level.toUpperCase()}]`;
+
   const messageSpan = document.createElement("span");
   messageSpan.className = `terminal-message ${level}`;
-  messageSpan.textContent = message;
+  messageSpan.textContent = ` ${message}`;
 
   line.appendChild(timeSpan);
+  line.appendChild(levelSpan);
   line.appendChild(messageSpan);
 
-  // Add data if provided
+  // Add data if provided — pretty-print for readability
   if (data) {
     const dataSpan = document.createElement("span");
     dataSpan.className = "terminal-data";
-    dataSpan.textContent = ` ${JSON.stringify(data)}`;
+    try {
+      dataSpan.textContent = ` ${JSON.stringify(data, null, 1)}`;
+    } catch {
+      dataSpan.textContent = ` [unserializable]`;
+    }
     line.appendChild(dataSpan);
   }
 
   terminalLog.appendChild(line);
 
-  // Auto-scroll to bottom
+  // Auto-scroll to bottom (no line cap — keep everything for post-capture debugging)
   terminalLog.parentElement!.scrollTop =
     terminalLog.parentElement!.scrollHeight;
-
-  // Limit log entries
-  if (logEntries.length > 100) {
-    logEntries.shift();
-    terminalLog.removeChild(terminalLog.firstChild!);
-  }
 }
 
 /**
@@ -1420,17 +1584,15 @@ function formatTime(date: Date): string {
 function logToTerminal(line: string, cssClass: string = "") {
   if (!terminalLog) return;
 
+  const timestamp = formatTime(new Date());
   const row = document.createElement("div");
   row.className = `terminal-line ${cssClass}`;
-  row.textContent = line;
+  row.textContent = `${timestamp} ${line}`;
 
-  // Newest at top
-  terminalLog.prepend(row);
-
-  // Limit to last 100 lines
-  while (terminalLog.childElementCount > 100) {
-    terminalLog.removeChild(terminalLog.lastChild!);
-  }
+  // Append at bottom (chronological), no line cap
+  terminalLog.appendChild(row);
+  terminalLog.parentElement!.scrollTop =
+    terminalLog.parentElement!.scrollHeight;
 }
 
 /**
@@ -1442,6 +1604,61 @@ function clearTerminal() {
   if (terminalStats) {
     terminalStats.textContent = "Ready";
   }
+}
+
+/**
+ * Copy all terminal output to clipboard for debugging
+ */
+function copyTerminalToClipboard() {
+  const lines: string[] = [];
+  lines.push(`=== Web2Figma Capture Log ===`);
+  lines.push(`Exported: ${new Date().toISOString()}`);
+  lines.push(`Entries: ${logEntries.length}`);
+  lines.push(`${"=".repeat(40)}`);
+  lines.push("");
+
+  for (const entry of logEntries) {
+    const ts = formatTime(entry.timestamp);
+    const lvl = `[${entry.level.toUpperCase()}]`.padEnd(10);
+    let line = `${ts} ${lvl} ${entry.message}`;
+    if (entry.data) {
+      try {
+        line += `\n           ${JSON.stringify(entry.data, null, 2).split("\n").join("\n           ")}`;
+      } catch {
+        line += "\n           [unserializable data]";
+      }
+    }
+    lines.push(line);
+  }
+
+  lines.push("");
+  lines.push(`=== End of Log (${lines.length} lines) ===`);
+
+  const fullText = lines.join("\n");
+
+  navigator.clipboard
+    .writeText(fullText)
+    .then(() => {
+      const copyBtn = document.getElementById("terminal-copy");
+      if (copyBtn) {
+        const originalHtml = copyBtn.innerHTML;
+        copyBtn.classList.add("copied");
+        copyBtn.innerHTML = '<span class="terminal-btn-text">✓ Copied!</span>';
+        setTimeout(() => {
+          copyBtn.innerHTML = originalHtml;
+          copyBtn.classList.remove("copied");
+        }, 1500);
+      }
+    })
+    .catch(() => {
+      // Fallback
+      const ta = document.createElement("textarea");
+      ta.value = fullText;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+    });
 }
 
 /**
@@ -1494,6 +1711,8 @@ async function checkFigmaConnection() {
         // Treat either new ({ ok: true }) or old ({ server: 'ok' }) status responses as healthy
         if (status.server === "ok" || status.ok === true) {
           log("success", `Capture service connected via ${statusUrl}`);
+          const ethEff = document.getElementById("ethereal-efficiency");
+          if (ethEff) ethEff.textContent = "100%";
           return true;
         }
       }
@@ -1502,6 +1721,8 @@ async function checkFigmaConnection() {
     }
   }
 
+  const ethEff = document.getElementById("ethereal-efficiency");
+  if (ethEff) ethEff.textContent = "Offline";
   return false;
 }
 

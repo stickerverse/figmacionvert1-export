@@ -3,7 +3,12 @@ import { PageScroller } from "./utils/page-scroller";
 import { SelectionOverlay } from "./content-scripts/selection-overlay";
 import { createTrustedHTML } from "./utils/trusted-types";
 import { enhanceSchemaWithAI } from "./utils/ai-schema-enhancer";
-import { diagnostics, emitInfo, emitError, emitFatal } from "./utils/diagnostics-bus";
+import {
+  diagnostics,
+  emitInfo,
+  emitError,
+  emitFatal,
+} from "./utils/diagnostics-bus";
 // Add type definition for window chunk storage
 declare global {
   interface Window {
@@ -62,7 +67,7 @@ console.log("If you see this, content-script.js is executing!");
       this.stopKeepAlive();
       this.disableUnloadProtection(); // Clean up listener
       console.warn(
-        `🛑 [SESSION] Capture cancelled: ${reason} (id: ${this.captureId})`
+        `🛑 [SESSION] Capture cancelled: ${reason} (id: ${this.captureId})`,
       );
     }
 
@@ -73,7 +78,7 @@ console.log("If you see this, content-script.js is executing!");
     assertActive() {
       if (this._isCancelled) {
         throw new Error(
-          `CAPTURE_CANCELLED: ${this._cancelReason || "Unknown reason"}`
+          `CAPTURE_CANCELLED: ${this._cancelReason || "Unknown reason"}`,
         );
       }
     }
@@ -145,7 +150,7 @@ console.log("If you see this, content-script.js is executing!");
         return;
       }
     },
-    true
+    true,
   );
 
   // ============================================================================
@@ -227,13 +232,13 @@ console.log("If you see this, content-script.js is executing!");
   if (conflictingExtension) {
     console.warn(
       `⚠️ Detected conflicting extension: ${conflictingExtension}. ` +
-        `Please disable "${conflictingExtension}" to use Web to Figma Capture and avoid conflicts.`
+        `Please disable "${conflictingExtension}" to use Web to Figma Capture and avoid conflicts.`,
     );
 
     // Set a marker so we can detect this from the popup
     document.documentElement.setAttribute(
       "data-capture-conflict",
-      conflictingExtension
+      conflictingExtension,
     );
 
     // Still allow the extension to run, but log the warning
@@ -245,12 +250,12 @@ console.log("If you see this, content-script.js is executing!");
   if (isTopFrame) {
     if (document.documentElement.hasAttribute("data-web-to-figma-installed")) {
       console.log(
-        "📍 Content script already initialized in top frame, continuing (no-op init)..."
+        "📍 Content script already initialized in top frame, continuing (no-op init)...",
       );
     } else {
       document.documentElement.setAttribute(
         "data-web-to-figma-installed",
-        "true"
+        "true",
       );
     }
     // Signal to automated tests that the content script is present
@@ -282,13 +287,13 @@ console.log("If you see this, content-script.js is executing!");
    */
   function safeRuntimeSendMessage(
     message: any,
-    callback?: (response: any) => void
+    callback?: (response: any) => void,
   ): Promise<any> | void {
     // 1. Check if runtime exists (it becomes undefined when extension is invalidated)
     if (!chrome.runtime?.id) {
       console.warn(
         "⚠️ [RUNTIME] Extension context invalidated (runtime.id missing). Dropping message:",
-        message.type
+        message.type,
       );
       if (currentSession) {
         currentSession.cancel("RUNTIME_CONTEXT_INVALIDATED");
@@ -310,7 +315,7 @@ console.log("If you see this, content-script.js is executing!");
             const errorMsg = error.message || "Unknown runtime error";
             if (errorMsg.includes("Extension context invalidated")) {
               console.warn(
-                `⚠️ [RUNTIME] Extension context invalidated during sendMessage: ${message.type}`
+                `⚠️ [RUNTIME] Extension context invalidated during sendMessage: ${message.type}`,
               );
               if (currentSession) {
                 currentSession.cancel("RUNTIME_CONTEXT_INVALIDATED");
@@ -318,7 +323,7 @@ console.log("If you see this, content-script.js is executing!");
             } else {
               console.warn(
                 `⚠️ [RUNTIME] sendMessage error (${message.type}):`,
-                errorMsg
+                errorMsg,
               );
             }
           }
@@ -329,7 +334,7 @@ console.log("If you see this, content-script.js is executing!");
         const msg = e instanceof Error ? e.message : String(e);
         if (msg.includes("Extension context invalidated")) {
           console.warn(
-            `⚠️ [RUNTIME] Extension context invalidated (caught exception): ${message.type}`
+            `⚠️ [RUNTIME] Extension context invalidated (caught exception): ${message.type}`,
           );
           if (currentSession) {
             currentSession.cancel("RUNTIME_CONTEXT_INVALIDATED");
@@ -350,7 +355,7 @@ console.log("If you see this, content-script.js is executing!");
             const errorMsg = error.message || "Unknown runtime error";
             if (errorMsg.includes("Extension context invalidated")) {
               console.warn(
-                `⚠️ [RUNTIME] Extension context invalidated (Promise): ${message.type}`
+                `⚠️ [RUNTIME] Extension context invalidated (Promise): ${message.type}`,
               );
               if (currentSession) {
                 currentSession.cancel("RUNTIME_CONTEXT_INVALIDATED");
@@ -358,7 +363,7 @@ console.log("If you see this, content-script.js is executing!");
               resolve({ error: "EXTENSION_CONTEXT_INVALIDATED" });
             } else {
               console.warn(
-                `⚠️ [RUNTIME] sendMessage error (Promise): ${errorMsg}`
+                `⚠️ [RUNTIME] sendMessage error (Promise): ${errorMsg}`,
               );
               resolve({ error: errorMsg });
             }
@@ -370,7 +375,7 @@ console.log("If you see this, content-script.js is executing!");
         const msg = e instanceof Error ? e.message : String(e);
         if (msg.includes("Extension context invalidated")) {
           console.warn(
-            `⚠️ [RUNTIME] Extension context invalidated (Promise Catch)`
+            `⚠️ [RUNTIME] Extension context invalidated (Promise Catch)`,
           );
           if (currentSession) {
             currentSession.cancel("RUNTIME_CONTEXT_INVALIDATED");
@@ -396,7 +401,7 @@ console.log("If you see this, content-script.js is executing!");
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(_payload),
-        }
+        },
       ).catch(() => {});
     } catch {
       // ignore
@@ -406,7 +411,7 @@ console.log("If you see this, content-script.js is executing!");
   function sendCaptureProgress(
     phase: string,
     percent?: number,
-    details?: Record<string, any>
+    details?: Record<string, any>,
   ) {
     safeRuntimeSendMessage({
       type: "CAPTURE_PROGRESS",
@@ -428,7 +433,7 @@ console.log("If you see this, content-script.js is executing!");
   async function fetchWithAbortTimeout(
     url: string,
     options: RequestInit,
-    timeoutMs: number
+    timeoutMs: number,
   ): Promise<Response> {
     const controller = new AbortController();
     const id = setTimeout(() => controller.abort(), timeoutMs);
@@ -448,7 +453,7 @@ console.log("If you see this, content-script.js is executing!");
         const resp = await fetchWithAbortTimeout(
           `${base}/api/health`,
           { method: "GET", headers: { "cache-control": "no-cache" } },
-          800
+          800,
         );
         if (resp.ok) {
           cachedAiServer = { base, checkedAt: now };
@@ -502,7 +507,7 @@ console.log("If you see this, content-script.js is executing!");
       console.warn(`⚠️ [WATCHDOG] Capture stalled after ${elapsedSeconds}s!`);
       // ... (warnings kept conceptually, but simplified logs for brevity of edit)
       console.warn(
-        "⚠️ [WATCHDOG] Possible causes: DOM extraction slow, AI analysis stuck, Network hanging"
+        "⚠️ [WATCHDOG] Possible causes: DOM extraction slow, AI analysis stuck, Network hanging",
       );
 
       overlay.update(`⚠️ Capture seems stuck (${elapsedSeconds}s). Waiting...`);
@@ -523,14 +528,14 @@ console.log("If you see this, content-script.js is executing!");
         });
         console.error(
           `❌ [WATCHDOG] Capture timed out completely after ${Math.round(
-            totalElapsed / 1000
-          )}s.`
+            totalElapsed / 1000,
+          )}s.`,
         );
 
         overlay.update(
           `❌ Capture timed out after ${Math.round(
-            totalElapsed / 1000
-          )}s. Please refresh and try again.`
+            totalElapsed / 1000,
+          )}s. Please refresh and try again.`,
         );
 
         session.cancel("WATCHDOG_TIMEOUT");
@@ -545,7 +550,7 @@ console.log("If you see this, content-script.js is executing!");
         safeRuntimeSendMessage({
           type: "CAPTURE_ERROR",
           error: `Capture watchdog timeout after ${Math.round(
-            totalElapsed / 1000
+            totalElapsed / 1000,
           )}s`,
           details: {
             elapsed: totalElapsed,
@@ -562,7 +567,7 @@ console.log("If you see this, content-script.js is executing!");
 
   function waitForDomStability(
     stableDurationMs = 1000,
-    maxWaitMs = 10000
+    maxWaitMs = 10000,
   ): Promise<{
     timedOut: boolean;
     reason: "stable" | "timeout" | "high-churn";
@@ -580,7 +585,7 @@ console.log("If you see this, content-script.js is executing!");
       // background updates that shouldn't trigger warnings or early exits.
       const churnThresholdSignificantRatePerSec = 200.0;
       console.log(
-        `⏳ Waiting for DOM stability (${stableDurationMs}ms quiet period, max ${maxWaitMs}ms)...`
+        `⏳ Waiting for DOM stability (${stableDurationMs}ms quiet period, max ${maxWaitMs}ms)...`,
       );
       let timeout: any;
       let maxTimeout: any;
@@ -709,7 +714,7 @@ console.log("If you see this, content-script.js is executing!");
         const significantRate =
           (significantMutationCount / Math.max(1, elapsed)) * 1000;
         console.log(
-          `✅ DOM stabilized after ${elapsed}ms (${mutationCount} total, ${significantMutationCount} significant mutations, ${ignoredMutationCount} ignored mutations)`
+          `✅ DOM stabilized after ${elapsed}ms (${mutationCount} total, ${significantMutationCount} significant mutations, ${ignoredMutationCount} ignored mutations)`,
         );
         resolve({
           timedOut: false,
@@ -772,8 +777,8 @@ console.log("If you see this, content-script.js is executing!");
 
           console.log(
             `ℹ️ DOM stability: high-churn (${significantRate.toFixed(
-              1
-            )}/s significant). Proceeding after ${elapsed}ms.`
+              1,
+            )}/s significant). Proceeding after ${elapsed}ms.`,
           );
 
           resolve({
@@ -809,15 +814,15 @@ console.log("If you see this, content-script.js is executing!");
         });
 
         console.log(
-          `⚠️ DOM stability check timed out after ${elapsed}ms (${mutationCount} total, ${significantMutationCount} significant mutations)`
+          `⚠️ DOM stability check timed out after ${elapsed}ms (${mutationCount} total, ${significantMutationCount} significant mutations)`,
         );
         console.log(
           `⚠️ Mutation rate: ${mutationRate.toFixed(
-            1
-          )}/s total, ${significantRate.toFixed(1)}/s significant`
+            1,
+          )}/s total, ${significantRate.toFixed(1)}/s significant`,
         );
         console.log(
-          "⚠️ Proceeding with capture; layout should still be accurate."
+          "⚠️ Proceeding with capture; layout should still be accurate.",
         );
         observer.disconnect();
         if (churnTimer) clearInterval(churnTimer);
@@ -909,7 +914,7 @@ console.log("If you see this, content-script.js is executing!");
   // Send capture data to background using chunked transfer to avoid Chrome message size limits
   async function sendCaptureToBackground(
     captureData: any,
-    session: CaptureSession
+    session: CaptureSession,
   ): Promise<void> {
     session.assertActive();
     ensureCaptureId(captureData); // Or session.captureId if ensureCaptureId supports it
@@ -937,22 +942,25 @@ console.log("If you see this, content-script.js is executing!");
       });
       // Emit completion diagnostics
       emitInfo(
-        'content_script',
-        'CAPTURE_COMPLETED',
-        'Capture completed successfully',
+        "content_script",
+        "CAPTURE_COMPLETED",
+        "Capture completed successfully",
         {
           rootChildren: captureData.root?.children?.length,
           dataSize: totalSize,
-          hasAI: !!captureData.metadata?.aiModelsExecuted
-        }
+          hasAI: !!captureData.metadata?.aiModelsExecuted,
+        },
       );
 
       // Send completion report to test harness
-      window.postMessage({
-        type: 'CAPTURE_COMPLETION_REPORT',
-        schema: captureData,
-        diagnostics: diagnostics.generateReport()
-      }, '*');
+      window.postMessage(
+        {
+          type: "CAPTURE_COMPLETION_REPORT",
+          schema: captureData,
+          diagnostics: diagnostics.generateReport(),
+        },
+        "*",
+      );
 
       safeRuntimeSendMessage({
         type: "CAPTURE_COMPLETE",
@@ -973,7 +981,7 @@ console.log("If you see this, content-script.js is executing!");
     captureData.chunked = true;
 
     console.log(
-      `📦 Large payload (${totalSizeKB}KB), chunking into ${chunks.length} parts`
+      `📦 Large payload (${totalSizeKB}KB), chunking into ${chunks.length} parts`,
     );
 
     // Send start
@@ -1019,96 +1027,117 @@ console.log("If you see this, content-script.js is executing!");
       isTopFrame &&
       (message.type === "start-capture" || message.type === "START_CAPTURE")
     ) {
-      const currentUrl = window.location.href || "";
-      if (!isCapturablePageUrl(currentUrl)) {
-        const blockedType = describeUrlType(currentUrl);
-        const errorMessage = `Cannot capture this page. Chrome blocks debugger access to ${blockedType} URLs. Please capture a regular webpage (http:// or https://).`;
-        console.error("❌ Capture blocked:", errorMessage, { currentUrl });
-        overlay.update("❌ " + errorMessage);
-        chrome.runtime.sendMessage(
-          { type: "CAPTURE_ERROR", error: errorMessage },
-          () => void chrome.runtime.lastError
+      // Declare variables outside try block so they're accessible in async handlers
+      let startTime: number;
+      let viewports: CaptureViewportTarget[];
+      let allowNavigation: boolean;
+
+      // Wrap in try-catch to ensure we always respond, even if errors occur
+      try {
+        const currentUrl = window.location.href || "";
+        if (!isCapturablePageUrl(currentUrl)) {
+          const blockedType = describeUrlType(currentUrl);
+          const errorMessage = `Cannot capture this page. Chrome blocks debugger access to ${blockedType} URLs. Please capture a regular webpage (http:// or https://).`;
+          console.error("❌ Capture blocked:", errorMessage, { currentUrl });
+          overlay.update("❌ " + errorMessage);
+          chrome.runtime.sendMessage(
+            { type: "CAPTURE_ERROR", error: errorMessage },
+            () => void chrome.runtime.lastError,
+          );
+          sendResponse({ started: false, error: errorMessage });
+          return true;
+        }
+
+        document.body.setAttribute("data-debug-startcapture", "received");
+
+        // Start Session
+        if (currentSession) {
+          currentSession.cancel("RESTART");
+        }
+        currentSession = new CaptureSession();
+        // Enable protection against accidental navigation
+        currentSession.enableUnloadProtection();
+
+        startTime = Date.now();
+        captureStartTime = startTime; // Store for watchdog diagnostics
+        agentDebugIngest({
+          location: "content-script.ts:capture-start",
+          message: "Capture start time set",
+          data: {
+            startTime,
+            captureStartTime,
+            captureId: currentSession.captureId,
+          },
+          timestamp: Date.now(),
+        });
+        console.log("🚀 [CAPTURE START] Initiating capture process...");
+        console.log("   ⏱️  Started at:", new Date().toLocaleTimeString());
+
+        sendCaptureProgress("Capture started", 20, {
+          allowNavigation: message.allowNavigation,
+        });
+
+        // Notify test script if listening
+        window.postMessage({ type: "CAPTURE_STARTED" }, "*");
+
+        // Emit diagnostics event
+        emitInfo(
+          "content_script",
+          "CAPTURE_STARTED",
+          "Capture workflow initiated",
+          {
+            url: window.location.href,
+            viewport: {
+              width: window.innerWidth,
+              height: window.innerHeight,
+            },
+          },
         );
-        sendResponse({ started: false, error: errorMessage });
+
+        allowNavigation = Boolean(message.allowNavigation);
+
+        // Get natural page dimensions without forcing resize
+        const naturalDimensions = detectNaturalPageDimensions();
+
+        viewports = message.viewports || [
+          {
+            name: "Natural",
+            width: naturalDimensions.width,
+            height: naturalDimensions.height,
+            deviceScaleFactor: window.devicePixelRatio || 1,
+            preserveNatural: true,
+          },
+        ];
+        console.log(
+          `📐 [VIEWPORTS] Prepared ${viewports.length} viewport configuration(s)`,
+        );
+        viewports.forEach((vp, idx) => {
+          console.log(`   ${idx + 1}. ${vp.name}: ${vp.width}x${vp.height}px`);
+        });
+
+        // Send response IMMEDIATELY before async work to acknowledge message receipt
+        sendResponse({ started: true });
+      } catch (initError) {
+        // CRITICAL: Always respond even if initialization fails
+        const errorMsg =
+          initError instanceof Error
+            ? initError.message
+            : "Failed to initialize capture";
+        console.error("❌ [CAPTURE INIT] Error before async work:", initError);
+        sendResponse({ started: false, error: errorMsg });
+        chrome.runtime.sendMessage(
+          { type: "CAPTURE_ERROR", error: errorMsg },
+          () => void chrome.runtime.lastError,
+        );
         return true;
       }
-
-      document.body.setAttribute("data-debug-startcapture", "received");
-
-      // Start Session
-      if (currentSession) {
-        currentSession.cancel("RESTART");
-      }
-      currentSession = new CaptureSession();
-      // Enable protection against accidental navigation
-      currentSession.enableUnloadProtection();
-
-      const startTime = Date.now();
-      captureStartTime = startTime; // Store for watchdog diagnostics
-      agentDebugIngest({
-        location: "content-script.ts:capture-start",
-        message: "Capture start time set",
-        data: {
-          startTime,
-          captureStartTime,
-          captureId: currentSession.captureId,
-        },
-        timestamp: Date.now(),
-      });
-      console.log("🚀 [CAPTURE START] Initiating capture process...");
-      console.log("   ⏱️  Started at:", new Date().toLocaleTimeString());
-
-      sendCaptureProgress("Capture started", 20, {
-        allowNavigation: message.allowNavigation,
-      });
-
-      // Notify test script if listening
-      window.postMessage({ type: "CAPTURE_STARTED" }, "*");
-
-      // Emit diagnostics event
-      emitInfo(
-        'content_script',
-        'CAPTURE_STARTED',
-        'Capture workflow initiated',
-        {
-          url: window.location.href,
-          viewport: {
-            width: window.innerWidth,
-            height: window.innerHeight
-          }
-        }
-      );
-
-      const allowNavigation = Boolean(message.allowNavigation);
-
-      // Get natural page dimensions without forcing resize
-      const naturalDimensions = detectNaturalPageDimensions();
-
-      const viewports: CaptureViewportTarget[] = message.viewports || [
-        {
-          name: "Natural",
-          width: naturalDimensions.width,
-          height: naturalDimensions.height,
-          deviceScaleFactor: window.devicePixelRatio || 1,
-          preserveNatural: true,
-        },
-      ];
-      console.log(
-        `📐 [VIEWPORTS] Prepared ${viewports.length} viewport configuration(s)`
-      );
-      viewports.forEach((vp, idx) => {
-        console.log(`   ${idx + 1}. ${vp.name}: ${vp.width}x${vp.height}px`);
-      });
-
-      // Send response IMMEDIATELY before async work to acknowledge message receipt
-      sendResponse({ started: true });
 
       handleMultiViewportCapture(viewports, allowNavigation, currentSession)
         .then(() => {
           const duration = ((Date.now() - startTime) / 1000).toFixed(2);
           console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
           console.log(
-            `✅ [CAPTURE COMPLETE] All ${viewports.length} viewport(s) captured successfully`
+            `✅ [CAPTURE COMPLETE] All ${viewports.length} viewport(s) captured successfully`,
           );
           console.log(`   ⏱️  Total duration: ${duration}s`);
           console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
@@ -1169,7 +1198,7 @@ console.log("If you see this, content-script.js is executing!");
               preserveNatural: true,
             },
             true,
-            false
+            false,
           ).then((result) => {
             // Post-process result to filter for selected element if possible
             // or just send as is for now
@@ -1179,7 +1208,7 @@ console.log("If you see this, content-script.js is executing!");
               data: result.data,
               dataSize: JSON.stringify(result.data).length,
               dataSizeKB: (JSON.stringify(result.data).length / 1024).toFixed(
-                1
+                1,
               ),
             });
             overlay.update("✅ Selection captured!");
@@ -1190,7 +1219,7 @@ console.log("If you see this, content-script.js is executing!");
           console.log("❌ [SELECTION CAPTURE] Cancelled");
           overlay.update("Selection cancelled");
           setTimeout(() => overlay.hide(), 1500);
-        }
+        },
       );
 
       selectionOverlay.start();
@@ -1234,7 +1263,7 @@ console.log("If you see this, content-script.js is executing!");
         if (extractionDone) {
           console.warn(
             "[CAPTURE] EXTRACTION_ERROR ignored after completion:",
-            event.data.error
+            event.data.error,
           );
           return;
         }
@@ -1246,7 +1275,7 @@ console.log("If you see this, content-script.js is executing!");
         if (process.env.NODE_ENV === "development") {
           if (processedMessageTypes.has("FETCH_IMAGE_PROXY")) {
             console.error(
-              "❌ [DUPLICATE_HANDLER] FETCH_IMAGE_PROXY handler registered multiple times!"
+              "❌ [DUPLICATE_HANDLER] FETCH_IMAGE_PROXY handler registered multiple times!",
             );
           } else {
             processedMessageTypes.add("FETCH_IMAGE_PROXY");
@@ -1255,7 +1284,7 @@ console.log("If you see this, content-script.js is executing!");
 
         const { url, requestId } = event.data;
         console.log(
-          `🔄 [PROXY] Fetching image via background: ${url.substring(0, 80)}...`
+          `🔄 [PROXY] Fetching image via background: ${url.substring(0, 80)}...`,
         );
 
         // Forward to background script
@@ -1270,7 +1299,7 @@ console.log("If you see this, content-script.js is executing!");
               console.warn(
                 `⚠️ [PROXY] Runtime error: ${
                   chrome.runtime.lastError.message
-                } for ${url.substring(0, 80)}...`
+                } for ${url.substring(0, 80)}...`,
               );
               window.postMessage(
                 {
@@ -1279,7 +1308,7 @@ console.log("If you see this, content-script.js is executing!");
                   success: false,
                   error: chrome.runtime.lastError.message,
                 },
-                "*"
+                "*",
               );
               return;
             }
@@ -1298,7 +1327,7 @@ console.log("If you see this, content-script.js is executing!");
                     mimeType: response.mimeType,
                   },
                 },
-                "*"
+                "*",
               );
             } else {
               window.postMessage(
@@ -1308,10 +1337,10 @@ console.log("If you see this, content-script.js is executing!");
                   success: false,
                   error: response?.error || "Unknown error",
                 },
-                "*"
+                "*",
               );
             }
-          }
+          },
         );
 
         return;
@@ -1343,7 +1372,7 @@ console.log("If you see this, content-script.js is executing!");
     });
   } else {
     console.log(
-      "[CONTENT_SCRIPT] Message listener already registered, skipping duplicate registration"
+      "[CONTENT_SCRIPT] Message listener already registered, skipping duplicate registration",
     );
   }
 
@@ -1358,7 +1387,7 @@ console.log("If you see this, content-script.js is executing!");
   async function handleMultiViewportCapture(
     viewports: CaptureViewportTarget[],
     allowNavigation: boolean,
-    session: CaptureSession
+    session: CaptureSession,
   ) {
     session.assertActive();
     const captures: any[] = [];
@@ -1397,7 +1426,7 @@ console.log("If you see this, content-script.js is executing!");
 
       if (currentBase !== startBase) {
         console.warn(
-          `🛑 [NAVIGATION] Page navigated during capture: ${startBase} → ${currentBase}`
+          `🛑 [NAVIGATION] Page navigated during capture: ${startBase} → ${currentBase}`,
         );
         session.cancel("CAPTURE_CANCELLED_NAVIGATION");
         navigationAbortController.abort();
@@ -1436,7 +1465,7 @@ console.log("If you see this, content-script.js is executing!");
           `📜 Scrolling to load content...`,
           "Pre-loading",
           Math.max(15, Math.min(20, 15 + scrollPercent * 0.05)),
-          `${scrollPercent}% complete`
+          `${scrollPercent}% complete`,
         );
         sendCaptureProgress("Scrolling page", percent);
       });
@@ -1447,7 +1476,7 @@ console.log("If you see this, content-script.js is executing!");
       overlay.update(
         "⏳ Waiting for content to settle...",
         "DOM Stability Check",
-        20
+        20,
       );
       // CRITICAL FIX: Increased timeout and quiet period for complex pages (e.g., Etsy with dynamic content)
       // Using smarter mutation filtering to ignore ads/trackers/animations
@@ -1455,7 +1484,7 @@ console.log("If you see this, content-script.js is executing!");
 
       // Deterministic settle checkpoint: allow layout/paint to flush once before capture.
       await new Promise<void>((r) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => r()))
+        requestAnimationFrame(() => requestAnimationFrame(() => r())),
       );
 
       await injectScript();
@@ -1465,7 +1494,7 @@ console.log("If you see this, content-script.js is executing!");
         session.assertActive();
         const viewport = viewports[i];
         console.log(
-          `\n📐 [VIEWPORT ${i + 1}/${viewports.length}] ${viewport.name}`
+          `\n📐 [VIEWPORT ${i + 1}/${viewports.length}] ${viewport.name}`,
         );
         console.log(`   📏 Dimensions: ${viewport.width}x${viewport.height}px`);
         console.log(`   🔄 Starting capture sequence...`);
@@ -1473,7 +1502,7 @@ console.log("If you see this, content-script.js is executing!");
         overlay.show(
           `🔄 Capturing ${viewport.name} (${i + 1}/${viewports.length})...`,
           `Viewport ${i + 1}/${viewports.length}`,
-          Math.min(25 + i * 5, 35)
+          Math.min(25 + i * 5, 35),
         );
 
         safeRuntimeSendMessage({
@@ -1490,7 +1519,7 @@ console.log("If you see this, content-script.js is executing!");
             viewport: viewport.name,
             index: i + 1,
             total: viewports.length,
-          }
+          },
         );
 
         await wait(300);
@@ -1498,7 +1527,7 @@ console.log("If you see this, content-script.js is executing!");
         const captureResult = await handleCapture(
           viewport,
           true,
-          allowNavigation
+          allowNavigation,
         );
 
         if (captureResult && captureResult.data) {
@@ -1542,13 +1571,13 @@ console.log("If you see this, content-script.js is executing!");
 
       if (isChunkedCapture) {
         console.log(
-          "✅ Chunked capture detected - background already has data"
+          "✅ Chunked capture detected - background already has data",
         );
         overlay.update(
           "✅ Capture complete!",
           "Complete",
           100,
-          `${captures.length} viewports`
+          `${captures.length} viewports`,
         );
 
         // Wait a moment to show success message
@@ -1562,7 +1591,7 @@ console.log("If you see this, content-script.js is executing!");
           captures.length,
           "Large", // Size is in background
           { chunked: true }, // Signal to use background's cached data
-          undefined
+          undefined,
         );
 
         return;
@@ -1593,7 +1622,7 @@ console.log("If you see this, content-script.js is executing!");
         `✅ All ${captures.length} viewports captured!`,
         "Complete",
         100,
-        `${totalSizeKB} KB`
+        `${totalSizeKB} KB`,
       );
       console.log("EXTRACTION_COMPLETE");
       document.body.setAttribute("data-capture-status", "complete");
@@ -1605,7 +1634,7 @@ console.log("If you see this, content-script.js is executing!");
 
       // Validate capture data before showing dialog
       const hasValidData = captures.some(
-        (capture) => capture.data && capture.data.root
+        (capture) => capture.data && capture.data.root,
       );
       const dialogOptions = hasValidData
         ? undefined
@@ -1616,7 +1645,7 @@ console.log("If you see this, content-script.js is executing!");
           };
       if (!hasValidData) {
         console.warn(
-          "⚠️ No valid capture data with tree structure found. Showing limited completion dialog."
+          "⚠️ No valid capture data with tree structure found. Showing limited completion dialog.",
         );
       }
 
@@ -1633,7 +1662,7 @@ console.log("If you see this, content-script.js is executing!");
           captures.length,
           totalSizeKB,
           captureData,
-          dialogOptions
+          dialogOptions,
         );
         console.log("📋 Completion dialog displayed successfully");
       } catch (e) {
@@ -1641,7 +1670,7 @@ console.log("If you see this, content-script.js is executing!");
         alert(
           "Capture complete! (" +
             totalSizeKB +
-            " KB). Check console for details."
+            " KB). Check console for details.",
         );
       }
 
@@ -1664,7 +1693,7 @@ console.log("If you see this, content-script.js is executing!");
   async function handleCapture(
     viewport?: CaptureViewportTarget,
     skipInject?: boolean,
-    allowNavigation: boolean = false
+    allowNavigation: boolean = false,
   ): Promise<any> {
     try {
       const currentUrl = window.location.href || "";
@@ -1685,7 +1714,7 @@ console.log("If you see this, content-script.js is executing!");
           "🪟 Resizing viewport to",
           viewportConfig.width,
           "x",
-          viewportConfig.height
+          viewportConfig.height,
         );
         await safeRuntimeSendMessage({
           type: "SET_VIEWPORT",
@@ -1697,7 +1726,7 @@ console.log("If you see this, content-script.js is executing!");
       } else if (viewport?.preserveNatural) {
         console.log(
           "📐 Capturing at natural page dimensions:",
-          viewportConfig?.width + "x" + viewportConfig?.height
+          viewportConfig?.width + "x" + viewportConfig?.height,
         );
       }
 
@@ -1717,7 +1746,7 @@ console.log("If you see this, content-script.js is executing!");
       overlay.update(
         "🖱️ Expanding dropdowns & menus...",
         "Interactive Elements",
-        32
+        32,
       );
       sendCaptureProgress("Capturing interactive states", 32);
       await scroller.captureInteractiveStates();
@@ -1735,13 +1764,13 @@ console.log("If you see this, content-script.js is executing!");
       if (screenshot) {
         const sizeKB = (screenshot.length / 1024).toFixed(1);
         console.log(
-          `✅ Screenshot captured successfully (${sizeKB}KB, took ${screenshotTime}s)`
+          `✅ Screenshot captured successfully (${sizeKB}KB, took ${screenshotTime}s)`,
         );
         overlay.update(
           "✅ Screenshot captured",
           "Screenshot",
           40,
-          `${sizeKB}KB`
+          `${sizeKB}KB`,
         );
         sendCaptureProgress("Screenshot captured", 40, { sizeKB });
       } else {
@@ -1768,7 +1797,7 @@ console.log("If you see this, content-script.js is executing!");
       const result = await extractPage(
         optimizedScreenshot || screenshot,
         viewportConfig || undefined,
-        allowNavigation
+        allowNavigation,
       );
       const extractTime = ((Date.now() - extractStart) / 1000).toFixed(2);
 
@@ -1785,13 +1814,13 @@ console.log("If you see this, content-script.js is executing!");
           ? Object.keys(result.data.assets.images).length
           : 0;
         console.log(
-          `✅ DOM extraction complete (${elementCount} elements, took ${extractTime}s)`
+          `✅ DOM extraction complete (${elementCount} elements, took ${extractTime}s)`,
         );
         overlay.update(
           "✅ DOM extraction complete",
           "DOM Extraction",
           70,
-          `${elementCount} elements, ${imageCount} images`
+          `${elementCount} elements, ${imageCount} images`,
         );
         sendCaptureProgress("DOM extraction complete", 70, {
           elements: elementCount,
@@ -1845,7 +1874,7 @@ console.log("If you see this, content-script.js is executing!");
         (response) => {
           if (response?.ok) {
             console.log(
-              `✅ Injected script loaded via scripting API from ${candidatePaths[0]}`
+              `✅ Injected script loaded via scripting API from ${candidatePaths[0]}`,
             );
             isScriptInjected = true; // Mark as injected
             return resolve();
@@ -1853,7 +1882,7 @@ console.log("If you see this, content-script.js is executing!");
 
           console.warn(
             "⚠️ Scripting API inject failed, falling back to DOM injection",
-            response?.error || chrome.runtime.lastError?.message
+            response?.error || chrome.runtime.lastError?.message,
           );
 
           // Fallback: inject via script tag (may be blocked by CSP)
@@ -1881,7 +1910,7 @@ console.log("If you see this, content-script.js is executing!");
           };
 
           tryLoad(0);
-        }
+        },
       );
     });
   }
@@ -1903,7 +1932,7 @@ console.log("If you see this, content-script.js is executing!");
   async function extractPage(
     screenshot: string,
     viewport?: CaptureViewportTarget | null,
-    allowNavigation: boolean = false
+    allowNavigation: boolean = false,
   ): Promise<any> {
     console.log("📸 Starting Direct DOM extraction...");
 
@@ -1915,7 +1944,7 @@ console.log("If you see this, content-script.js is executing!");
         message: "Extracting DOM structure...",
         percent: 25,
       },
-      () => void chrome.runtime.lastError
+      () => void chrome.runtime.lastError,
     );
     sendCaptureProgress("Extracting DOM structure", 25);
 
@@ -1937,7 +1966,7 @@ console.log("If you see this, content-script.js is executing!");
         if (isExtractionMessage && event.source !== window) {
           console.log(
             `📨 [DEBUG] Received ${event.data.type} from non-window source`,
-            event.source
+            event.source,
           );
         }
 
@@ -1976,7 +2005,7 @@ console.log("If you see this, content-script.js is executing!");
                 imageFailures.length
               } image(s). Failed URLs: ${failedUrls.join(", ")}${
                 imageFailures.length > 10 ? "..." : ""
-              }`
+              }`,
             );
           }
 
@@ -2004,7 +2033,7 @@ console.log("If you see this, content-script.js is executing!");
             "✅ DOM extraction complete",
             "DOM Extraction",
             50,
-            `${elementCount} elements, ${imageCount} images`
+            `${elementCount} elements, ${imageCount} images`,
           );
           safeRuntimeSendMessage(
             {
@@ -2017,7 +2046,7 @@ console.log("If you see this, content-script.js is executing!");
                 images: imageCount,
               },
             },
-            () => void chrome.runtime.lastError
+            () => void chrome.runtime.lastError,
           );
 
           // NEW: Run AI analysis on screenshot and merge results
@@ -2030,7 +2059,7 @@ console.log("If you see this, content-script.js is executing!");
                 message: "Running AI analysis...",
                 percent: 60,
               },
-              () => void chrome.runtime.lastError
+              () => void chrome.runtime.lastError,
             );
 
             // Reset watchdog before AI analysis to give it more time
@@ -2043,7 +2072,7 @@ console.log("If you see this, content-script.js is executing!");
                   "ℹ️ AI analysis skipped",
                   "AI Processing",
                   70,
-                  "Server not running"
+                  "Server not running",
                 );
                 safeRuntimeSendMessage(
                   {
@@ -2052,12 +2081,12 @@ console.log("If you see this, content-script.js is executing!");
                     message: "AI analysis skipped (handoff server not running)",
                     percent: 70,
                   },
-                  () => void chrome.runtime.lastError
+                  () => void chrome.runtime.lastError,
                 );
               } else {
                 console.log(
                   "🤖 [AI] Starting AI analysis via handoff server...",
-                  reachableBase
+                  reachableBase,
                 );
                 const aiStartTime = Date.now();
 
@@ -2069,7 +2098,7 @@ console.log("If you see this, content-script.js is executing!");
                 const fetchWithTimeout = (
                   url: string,
                   options: RequestInit,
-                  timeout: number
+                  timeout: number,
                 ): Promise<Response> => {
                   return Promise.race([
                     fetch(url, options),
@@ -2080,11 +2109,11 @@ console.log("If you see this, content-script.js is executing!");
                             new Error(
                               `AI analysis timeout after ${
                                 timeout / 1000
-                              } seconds`
-                            )
+                              } seconds`,
+                            ),
                           ),
-                        timeout
-                      )
+                        timeout,
+                      ),
                     ),
                   ]);
                 };
@@ -2098,7 +2127,7 @@ console.log("If you see this, content-script.js is executing!");
                       headers: { "Content-Type": "application/json" },
                       body: JSON.stringify({ screenshot }),
                     },
-                    AI_ANALYSIS_TIMEOUT
+                    AI_ANALYSIS_TIMEOUT,
                   );
                 } catch (fetchError) {
                   const errorMessage =
@@ -2111,7 +2140,7 @@ console.log("If you see this, content-script.js is executing!");
                   if (errorMessage.includes("timeout")) {
                     const elapsed = Date.now() - aiStartTime;
                     throw new Error(
-                      `AI analysis timed out after ${elapsed}ms. The handoff server may be slow or unresponsive.`
+                      `AI analysis timed out after ${elapsed}ms. The handoff server may be slow or unresponsive.`,
                     );
                   }
 
@@ -2121,12 +2150,12 @@ console.log("If you see this, content-script.js is executing!");
                     errorMessage.includes("NetworkError")
                   ) {
                     throw new Error(
-                      `Cannot connect to AI analysis server at ${handoffBase}. Is the handoff server running?`
+                      `Cannot connect to AI analysis server at ${handoffBase}. Is the handoff server running?`,
                     );
                   }
 
                   throw new Error(
-                    `AI analysis request failed: ${errorMessage}`
+                    `AI analysis request failed: ${errorMessage}`,
                   );
                 }
 
@@ -2147,7 +2176,7 @@ console.log("If you see this, content-script.js is executing!");
 
                   console.error(
                     `❌ [AI] Server error (${response.status}):`,
-                    errorDetails
+                    errorDetails,
                   );
                   throw new Error(errorDetails);
                 }
@@ -2173,7 +2202,7 @@ console.log("If you see this, content-script.js is executing!");
                       aiResults.ocr.wordCount
                     } words extracted (confidence: ${(
                       aiResults.ocr.confidence || 0
-                    ).toFixed(2)})`
+                    ).toFixed(2)})`,
                   );
                 } else {
                   console.log("ℹ️ [AI] No OCR results returned");
@@ -2208,12 +2237,12 @@ console.log("If you see this, content-script.js is executing!");
                             usageCount: color.population || 1,
                           };
                         }
-                      }
+                      },
                     );
                     console.log(
                       `✅ [AI] Integrated ${
                         Object.keys(schema.styles.colors).length
-                      } colors into style registry`
+                      } colors into style registry`,
                     );
                   }
                 }
@@ -2221,11 +2250,11 @@ console.log("If you see this, content-script.js is executing!");
                 if (aiResults.mlComponents) {
                   schema.mlComponents = aiResults.mlComponents;
                   console.log(
-                    `✅ [AI] ML: ${aiResults.mlComponents.summary.total} components detected`
+                    `✅ [AI] ML: ${aiResults.mlComponents.summary.total} components detected`,
                   );
                 } else {
                   console.log(
-                    "ℹ️ [AI] No ML component detection results returned"
+                    "ℹ️ [AI] No ML component detection results returned",
                   );
                 }
 
@@ -2239,11 +2268,11 @@ console.log("If you see this, content-script.js is executing!");
                   console.log(
                     `✅ [AI] Typography: ${tokenCount} tokens, type scale: ${
                       hasTypeScale ? "yes" : "no"
-                    }`
+                    }`,
                   );
                 } else {
                   console.log(
-                    "ℹ️ [AI] No typography analysis results returned"
+                    "ℹ️ [AI] No typography analysis results returned",
                   );
                 }
 
@@ -2253,7 +2282,7 @@ console.log("If you see this, content-script.js is executing!");
                   console.log(
                     `✅ [AI] Spacing: ${
                       aiResults.spacingScale.scale?.length || 0
-                    } values in scale`
+                    } values in scale`,
                   );
                 } else {
                   console.log("ℹ️ [AI] No spacing scale results returned");
@@ -2272,7 +2301,7 @@ console.log("If you see this, content-script.js is executing!");
                   }
                   console.log(
                     "ℹ️ [AI] Some AI models did not return results:",
-                    serializedErrors || aiResults.errors
+                    serializedErrors || aiResults.errors,
                   );
                 }
 
@@ -2291,7 +2320,7 @@ console.log("If you see this, content-script.js is executing!");
 
                 // CRITICAL: Enhance schema with AI results to improve fidelity
                 console.log(
-                  "🤖 [AI-Enhancer] Enhancing schema with AI results..."
+                  "🤖 [AI-Enhancer] Enhancing schema with AI results...",
                 );
                 try {
                   const enhancedSchema = enhanceSchemaWithAI(schema, {
@@ -2307,7 +2336,7 @@ console.log("If you see this, content-script.js is executing!");
                 } catch (enhanceError) {
                   console.warn(
                     "⚠️ [AI-Enhancer] Schema enhancement failed:",
-                    enhanceError
+                    enhanceError,
                   );
                   // Continue without enhancement - schema is still valid
                 }
@@ -2320,7 +2349,7 @@ console.log("If you see this, content-script.js is executing!");
                     message: "AI analysis complete",
                     percent: 70,
                   },
-                  () => void chrome.runtime.lastError
+                  () => void chrome.runtime.lastError,
                 );
               }
             } catch (aiError) {
@@ -2342,7 +2371,7 @@ console.log("If you see this, content-script.js is executing!");
                     timestamp: new Date().toISOString(),
                   },
                 },
-                () => void chrome.runtime.lastError
+                () => void chrome.runtime.lastError,
               );
 
               // Determine user-friendly error message
@@ -2356,7 +2385,7 @@ console.log("If you see this, content-script.js is executing!");
               } else {
                 userMessage = `AI analysis failed: ${errorMessage.substring(
                   0,
-                  50
+                  50,
                 )}${errorMessage.length > 50 ? "..." : ""}`;
               }
 
@@ -2365,7 +2394,7 @@ console.log("If you see this, content-script.js is executing!");
                 `⚠️ ${userMessage}`,
                 "AI Processing",
                 70,
-                "Skipped"
+                "Skipped",
               );
               safeRuntimeSendMessage(
                 {
@@ -2375,7 +2404,7 @@ console.log("If you see this, content-script.js is executing!");
                   percent: 70,
                   error: errorMessage, // Include full error for debugging
                 },
-                () => void chrome.runtime.lastError
+                () => void chrome.runtime.lastError,
               );
 
               // Continue without AI results - don't fail the entire capture
@@ -2410,7 +2439,7 @@ console.log("If you see this, content-script.js is executing!");
               errorCode: errorCode,
               details: event.data.details || {},
             },
-            () => void chrome.runtime.lastError
+            () => void chrome.runtime.lastError,
           );
           window.removeEventListener("message", messageListener);
           reject(new Error(event.data.error));
@@ -2418,13 +2447,13 @@ console.log("If you see this, content-script.js is executing!");
 
         if (event.data.type === "EXTRACTION_PROGRESS") {
           console.log(
-            `📊 Progress: ${event.data.message} (${event.data.percent}%)`
+            `📊 Progress: ${event.data.message} (${event.data.percent}%)`,
           );
           overlay.update(`${event.data.message} (${event.data.percent}%)`);
           sendCaptureProgress(
             event.data.message || "Extracting",
             event.data.percent,
-            event.data.stats || event.data.data
+            event.data.stats || event.data.data,
           );
           safeRuntimeSendMessage(
             {
@@ -2436,7 +2465,7 @@ console.log("If you see this, content-script.js is executing!");
               total: event.data.total,
               stats: event.data.stats || event.data.data,
             },
-            () => void chrome.runtime.lastError
+            () => void chrome.runtime.lastError,
           );
         }
 
@@ -2467,7 +2496,7 @@ console.log("If you see this, content-script.js is executing!");
                   resolved = true;
                   window.removeEventListener("message", pingListener);
                   console.log(
-                    "✅ [TIMEOUT] Injected script is alive (PONG received)"
+                    "✅ [TIMEOUT] Injected script is alive (PONG received)",
                   );
                   resolve(true);
                 }
@@ -2481,7 +2510,7 @@ console.log("If you see this, content-script.js is executing!");
                 resolved = true;
                 window.removeEventListener("message", pingListener);
                 console.warn(
-                  "⚠️ [TIMEOUT] Injected script did not respond to PING"
+                  "⚠️ [TIMEOUT] Injected script did not respond to PING",
                 );
                 resolve(false);
               }
@@ -2490,7 +2519,7 @@ console.log("If you see this, content-script.js is executing!");
         } catch (pingError) {
           console.error(
             "❌ [TIMEOUT] Error checking script status:",
-            pingError
+            pingError,
           );
           scriptIsAlive = false;
         }
@@ -2603,7 +2632,7 @@ console.log("If you see this, content-script.js is executing!");
           "The injected script failed to load or respond. Please refresh the page and try again.";
         console.error(
           "❌ [INJECT] Injected script did not respond to PING:",
-          errorMessage
+          errorMessage,
         );
 
         // Clear timeout since we're failing early
@@ -2641,7 +2670,7 @@ console.log("If you see this, content-script.js is executing!");
           type: "START_EXTRACTION",
           allowNavigation: allowNavigation,
         },
-        "*"
+        "*",
       );
     });
   }
@@ -2668,7 +2697,7 @@ console.log("If you see this, content-script.js is executing!");
   async function sendLargeCaptureData(
     captureData: CaptureData,
     totalSize: number,
-    totalSizeKB: string
+    totalSizeKB: string,
   ): Promise<void> {
     try {
       console.log("📦 sendLargeCaptureData called");
@@ -2680,7 +2709,7 @@ console.log("If you see this, content-script.js is executing!");
       await wait(10);
 
       console.log(
-        "📦 Stringifying capture data for chunking (may take a moment)..."
+        "📦 Stringifying capture data for chunking (may take a moment)...",
       );
       const startStringify = Date.now();
 
@@ -2696,7 +2725,7 @@ console.log("If you see this, content-script.js is executing!");
       console.log(
         `📦 Stringify complete in ${Date.now() - startStringify}ms. Length: ${
           jsonString.length
-        }`
+        }`,
       );
 
       // Yield to UI after stringify
@@ -2763,7 +2792,7 @@ console.log("If you see this, content-script.js is executing!");
       document.documentElement.offsetWidth,
       document.documentElement.clientWidth,
       document.body?.scrollWidth || 0,
-      document.body?.offsetWidth || 0
+      document.body?.offsetWidth || 0,
     );
 
     const contentHeight = Math.max(
@@ -2771,7 +2800,7 @@ console.log("If you see this, content-script.js is executing!");
       document.documentElement.offsetHeight,
       document.documentElement.clientHeight,
       document.body?.scrollHeight || 0,
-      document.body?.offsetHeight || 0
+      document.body?.offsetHeight || 0,
     );
 
     // Method 3: Check for absolute/fixed positioned elements that might expand bounds
@@ -2797,11 +2826,11 @@ console.log("If you see this, content-script.js is executing!");
     // Method 2: Current viewport dimensions
     const viewportWidth = Math.max(
       document.documentElement.clientWidth,
-      window.innerWidth || 0
+      window.innerWidth || 0,
     );
     const viewportHeight = Math.max(
       document.documentElement.clientHeight,
-      window.innerHeight || 0
+      window.innerHeight || 0,
     );
 
     // Use the larger of content vs viewport for natural dimensions
@@ -2922,8 +2951,11 @@ console.log("If you see this, content-script.js is executing!");
     viewportCount: number,
     sizeKB: string,
     captureData: any,
-    options: CompletionDialogOptions = {}
+    options: CompletionDialogOptions = {},
   ) {
+    // Feature moved: Success modal is now handled by popup-new.ts within the extension window
+    return;
+
     console.log("🎯 showCaptureCompletionDialog called with:", {
       viewportCount,
       sizeKB,
@@ -2934,7 +2966,7 @@ console.log("If you see this, content-script.js is executing!");
     const existingDialog = document.getElementById("capture-completion-dialog");
     if (existingDialog) {
       console.log("🗑️ Removing existing dialog");
-      existingDialog.remove();
+      existingDialog?.remove();
     }
 
     // Create completion dialog
@@ -3039,7 +3071,7 @@ Breadcrumb:
 ${breadcrumb
   .map(
     (b: any) =>
-      `  ${new Date(b.timestamp).toISOString()} - ${b.phase}: ${b.status}`
+      `  ${new Date(b.timestamp).toISOString()} - ${b.phase}: ${b.status}`,
   )
   .join("\\n")}
 `
@@ -3109,8 +3141,8 @@ ${suggestions.map((s: string, i: number) => `${i + 1}. ${s}`).join("\\n")}
                 URL: ${pageState.url}<br/>
                 Elements: ${pageState.domElementCount}<br/>
                 Viewport: ${pageState.viewportWidth}×${
-                    pageState.viewportHeight
-                  }<br/>
+                  pageState.viewportHeight
+                }<br/>
                 ${
                   pageState.memoryUsageMB
                     ? `Memory: ${pageState.memoryUsageMB.toFixed(1)}MB<br/>`
@@ -3133,7 +3165,7 @@ ${suggestions.map((s: string, i: number) => `${i + 1}. ${s}`).join("\\n")}
                   Phases: ${Object.entries(timing.phaseTimings || {})
                     .map(
                       ([phase, time]) =>
-                        `${phase}=${Math.round(time as number)}ms`
+                        `${phase}=${Math.round(time as number)}ms`,
                     )
                     .join(", ")}
                 `
@@ -3180,8 +3212,8 @@ ${suggestions.map((s: string, i: number) => `${i + 1}. ${s}`).join("\\n")}
       contentHtml = `
       <p style="margin: 10px 0 0 0; color: #666; font-size: 14px;">
         ${viewportCount} viewport${
-        viewportCount > 1 ? "s" : ""
-      } captured • ${sizeKB} KB
+          viewportCount > 1 ? "s" : ""
+        } captured • ${sizeKB} KB
       </p>
       ${statusMessage}
     `;
@@ -3242,14 +3274,14 @@ ${suggestions.map((s: string, i: number) => `${i + 1}. ${s}`).join("\\n")}
 
     // Add event listeners
     const sendToFigmaBtn = dialog.querySelector(
-      "#send-to-figma"
+      "#send-to-figma",
     ) as HTMLButtonElement;
     const downloadJsonBtn = dialog.querySelector(
-      "#download-json"
+      "#download-json",
     ) as HTMLButtonElement;
     const closeBtn = dialog.querySelector("#close-dialog") as HTMLButtonElement;
     const copyErrorReportBtn = dialog.querySelector(
-      "#copy-error-report"
+      "#copy-error-report",
     ) as HTMLButtonElement;
 
     // Handle copy error report button if present
@@ -3280,7 +3312,7 @@ ${suggestions.map((s: string, i: number) => `${i + 1}. ${s}`).join("\\n")}
       sendToFigmaBtn.style.cursor = "not-allowed";
       sendToFigmaBtn.innerHTML = "🚫 Send unavailable";
       if (options.message) {
-        sendToFigmaBtn.title = options.message;
+        sendToFigmaBtn.title = options.message || "";
       }
     }
 
@@ -3314,11 +3346,11 @@ ${suggestions.map((s: string, i: number) => `${i + 1}. ${s}`).join("\\n")}
             // If it failed and was chunked, maybe the background lost the data?
             if (captureData.chunked) {
               alert(
-                "Background process lost the capture data. Please try capturing again."
+                "Background process lost the capture data. Please try capturing again.",
               );
             }
           }
-        }
+        },
       );
     });
 
@@ -3345,10 +3377,10 @@ ${suggestions.map((s: string, i: number) => `${i + 1}. ${s}`).join("\\n")}
                 console.error("Background download failed:", response?.error);
                 alert(
                   "Failed to trigger download: " +
-                    (response?.error || "Unknown error")
+                    (response?.error || "Unknown error"),
                 );
               }
-            }
+            },
           );
           return;
         }

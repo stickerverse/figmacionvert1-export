@@ -1,3 +1,5 @@
+import type { DiagnosticCollector } from "./diagnostic-collector";
+
 export interface ImportOptions {
   createMainFrame: boolean;
   createVariantsFrame: boolean;
@@ -10,4 +12,5 @@ export interface ImportOptions {
   showValidationMarkers: boolean;
   enableDebugMode?: boolean;
   useHierarchyInference?: boolean; // Default: true - use hierarchy inference to improve tree structure
+  diagnosticCollector?: DiagnosticCollector;
 }

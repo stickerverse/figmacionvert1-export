@@ -664,12 +664,12 @@ async function handleImportRequest(
       applyAutoLayout: resolvedOptions.applyAutoLayout,
       useHierarchyInference: false, // CRITICAL FIX: Disable hierarchy inference - it collapses 398 nodes to 1
 
-      // Semantic Tree Optimization (NEW)
-      enableSemanticTreeOptimization: true,
-      semanticNaming: true, // Apply semantic names
-      detectComponents: true, // Find repeating patterns
-      groupByRole: false, // Don't reorganize by role (preserves DOM structure)
-      addVisualMarkers: true, // Add emoji prefixes
+      // Fidelity-first defaults: semantic optimizer is opt-in only.
+      enableSemanticTreeOptimization: false,
+      semanticNaming: false,
+      detectComponents: false,
+      groupByRole: false,
+      addVisualMarkers: false,
       minComponentInstances: 3, // Minimum instances for component creation
     };
 
@@ -1636,12 +1636,12 @@ async function handleEnhancedImport(
       verifyPositions: true,
       useHierarchyInference: false, // CRITICAL FIX: Disable hierarchy inference - it collapses nodes incorrectly
 
-      // Semantic Tree Optimization (NEW)
-      enableSemanticTreeOptimization: true,
-      semanticNaming: true,
-      detectComponents: true,
+      // Fidelity-first defaults: semantic optimizer is opt-in only.
+      enableSemanticTreeOptimization: false,
+      semanticNaming: false,
+      detectComponents: false,
       groupByRole: false,
-      addVisualMarkers: true,
+      addVisualMarkers: false,
       minComponentInstances: 3,
     };
 
@@ -1930,6 +1930,8 @@ async function handleEnhancedImportV2(
       );
     }
 
+    const semanticOptIn = options?.enableSemanticTreeOptimization === true;
+
     // Transform options to enhanced format
     const enhancedOptions: Partial<EnhancedImportOptions> = {
       createMainFrame: true,
@@ -1942,6 +1944,12 @@ async function handleEnhancedImportV2(
       enableProgressiveLoading: false,
       useHierarchyInference: false, // CRITICAL FIX: Disable hierarchy inference - it collapses nodes incorrectly
       ...options,
+      // Fidelity-first defaults: semantic optimizer and role markers are opt-in.
+      enableSemanticTreeOptimization: semanticOptIn,
+      semanticNaming: semanticOptIn && options?.semanticNaming === true,
+      detectComponents: semanticOptIn && options?.detectComponents === true,
+      groupByRole: semanticOptIn && options?.groupByRole === true,
+      addVisualMarkers: semanticOptIn && options?.addVisualMarkers === true,
     };
 
     // Create enhanced importer instance
